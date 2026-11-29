@@ -1,0 +1,171 @@
+import { useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "../../context/AuthContext";
+import { useEmployeeData } from "../../context/EmployeeDataContext";
+import styles from "./EmployeeLayout.module.css";
+
+export default function EmployeeLayout({ children }) {
+    const location = useLocation();
+    const navigate = useNavigate();
+    const { profile, signOut } = useAuth();
+    const { activeOrdersCount } = useEmployeeData();
+    const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+    const closeSidebar = () => setIsSidebarOpen(false);
+
+    const handleLogout = async () => {
+        await signOut();
+        navigate("/login", { replace: true });
+    };
+
+    const navItems = [
+        {
+            to: "/employee/ordering",
+            label: "Customer Ordering",
+            icon: "fa-solid fa-cash-register",
+            badge: activeOrdersCount > 0 ? activeOrdersCount : null,
+        },
+        {
+            to: "/employee/inventory",
+            label: "Store Inventory",
+            icon: "fa-solid fa-barcode",
+            badge: null,
+        },
+        {
+            to: "/employee/transactions",
+            label: "Transactions",
+            icon: "fa-solid fa-receipt",
+            badge: null,
+        },
+        {
+            to: "/employee/settings-profile",
+            label: "Profile & Settings",
+            icon: "fa-solid fa-user-gear",
+            badge: null,
+        },
+    ];
+
+    const initials = (profile?.full_name || "Staff")
+        .split(" ")
+        .map((part) => part[0])
+        .join("")
+        .slice(0, 2)
+        .toUpperCase();
+
+    return (
+        <div className={styles.layoutWrapper}>
+            {isSidebarOpen && (
+                <div className={styles.backdrop} onClick={closeSidebar}></div>
+            )}
+
+            <aside
+                className={`${styles.sidebar} ${isSidebarOpen ? styles.sidebarOpen : ""}`}
+            >
+                <div className={styles.sidebarBrand}>
+                    <div className="d-flex align-items-center gap-2">
+                        <div className={styles.brandMark}>
+                            <i className="fa-solid fa-burger"></i>
+                        </div>
+                        <div>
+                            <h2>
+                                THE
+                                <span className={styles.brandAccent}>
+                                    BURGER
+                                </span>
+                                HOTDOG
+                            </h2>
+                            <p>Employee Station</p>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        className={styles.closeBtn}
+                        aria-label="Close menu"
+                        onClick={closeSidebar}
+                    >
+                        <i className="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+
+                <nav
+                    className={styles.navMenu}
+                    aria-label="Employee Navigation"
+                >
+                    <div className={styles.navLabel}>Counter Menu</div>
+                    {navItems.map((item) => {
+                        const isActive = location.pathname === item.to;
+                        return (
+                            <Link
+                                key={item.to}
+                                to={item.to}
+                                onClick={closeSidebar}
+                                className={`${styles.navItem} ${isActive ? styles.active : ""}`}
+                            >
+                                <span className={styles.navItemLeft}>
+                                    <i className={item.icon}></i>
+                                    <span>{item.label}</span>
+                                </span>
+                                {item.badge !== null && (
+                                    <span className={styles.navBadge}>
+                                        {item.badge}
+                                    </span>
+                                )}
+                            </Link>
+                        );
+                    })}
+                </nav>
+
+                <div className={styles.logoutWrapper}>
+                    <button
+                        type="button"
+                        className={styles.logoutBtn}
+                        onClick={handleLogout}
+                    >
+                        <i className="fa-solid fa-right-from-bracket"></i>
+                        <span>Log Out</span>
+                    </button>
+                </div>
+            </aside>
+
+            <div className={styles.mainContent}>
+                <header className={styles.topbar}>
+                    <div className="d-flex align-items-center gap-3">
+                        <button
+                            type="button"
+                            className={styles.menuToggle}
+                            aria-label="Open menu"
+                            onClick={() => setIsSidebarOpen(true)}
+                        >
+                            <i className="fa-solid fa-bars"></i>
+                        </button>
+
+                        <span className={styles.stationPill}>
+                            <span className={styles.statusDot}></span>
+                            {profile?.station || "Counter 1"} · Scanner &amp;
+                            Payment Ready
+                        </span>
+                    </div>
+
+                    <div className="d-flex align-items-center gap-3">
+                        <div className={styles.userChip}>
+                            <div className={styles.userAvatar}>{initials}</div>
+                            <div className="d-none d-sm-block">
+                                <div className="fw-bold small lh-sm">
+                                    {profile?.full_name || "Alex Rivera"}
+                                </div>
+                                <div
+                                    className="text-muted"
+                                    style={{ fontSize: "0.72rem" }}
+                                >
+                                    Employee ({profile?.id || "EMP-101"})
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </header>
+
+                <main className={styles.pageContent}>{children}</main>
+            </div>
+        </div>
+    );
+}

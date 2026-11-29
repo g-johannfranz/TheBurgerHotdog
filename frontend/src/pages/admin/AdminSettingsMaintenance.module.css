@@ -1,0 +1,49 @@
+.pageTitle {
+    font-family: var(--heading-font);
+    font-size: 2rem;
+    letter-spacing: 0.03em;
+    color: var(--brand-dark);
+    margin: 0;
+}
+
+.tabBar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.tabBtn {
+    border: 1px solid var(--brand-border);
+    background-color: #ffffff;
+    color: var(--brand-dark);
+    font-size: 0.86rem;
+    font-weight: 600;
+    padding: 9px 16px;
+    border-radius: 10px;
+}
+
+.tabBtnActive {
+    background-color: var(--brand-dark);
+    border-color: var(--brand-dark);
+    color: var(--brand-primary);
+}
+
+.panelCard {
+    background-color: var(--brand-card);
+    border: 1px solid var(--brand-border);
+    border-radius: 14px;
+    padding: 22px;
+}
+
+.btnPrimary {
+    background-color: var(--brand-primary);
+    border: none;
+    color: var(--brand-dark);
+    font-weight: 700;
+    border-radius: 8px;
+    padding: 10px 16px;
+}
+
+.btnPrimary:hover {
+    background-color: var(--brand-primary-hover);
+}

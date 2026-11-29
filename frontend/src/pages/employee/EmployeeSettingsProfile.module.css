@@ -1,0 +1,48 @@
+.pageTitle {
+    font-family: var(--heading-font);
+    font-size: 2rem;
+    letter-spacing: 0.03em;
+    color: var(--brand-dark);
+    margin: 0;
+}
+
+.panelCard {
+    background-color: var(--brand-card);
+    border: 1px solid var(--brand-border);
+    border-radius: 14px;
+    padding: 22px;
+    height: 100%;
+}
+
+.profileAvatar {
+    width: 64px;
+    height: 64px;
+    border-radius: 16px;
+    background-color: var(--brand-dark);
+    color: var(--brand-primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--heading-font);
+    font-size: 1.8rem;
+}
+
+.hardwareRow {
+    background-color: #ffffff;
+    border: 1px solid var(--brand-border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+}
+
+.statusOnline {
+    background-color: #dfeee4;
+    color: var(--brand-success);
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+}

@@ -1,0 +1,163 @@
+import React, { useEffect } from "react";
+import {
+    BrowserRouter,
+    Routes,
+    Route,
+    Navigate,
+    Outlet,
+    useLocation,
+} from "react-router-dom";
+
+import "./App.css";
+import { AuthProvider } from "./context/AuthContext";
+import { EmployeeDataProvider } from "./context/EmployeeDataContext";
+import { AdminDataProvider } from "./context/AdminDataContext";
+import ProtectedRoute from "./components/ProtectedRoute";
+import EmployeeLayout from "./components/employee/EmployeeLayout";
+import AdminLayout from "./components/admin/AdminLayout";
+import LoginPortal from "./pages/LoginPortal";
+
+import EmployeeOrdering from "./pages/employee/EmployeeOrdering";
+import EmployeeInventory from "./pages/employee/EmployeeInventory";
+import EmployeeTransactions from "./pages/employee/EmployeeTransactions";
+import EmployeeSettingsProfile from "./pages/employee/EmployeeSettingsProfile";
+
+import AdminDashboard from "./pages/admin/AdminDashboard";
+import AdminOrders from "./pages/admin/AdminOrders";
+import AdminInventory from "./pages/admin/AdminInventory";
+import AdminManageUsers from "./pages/admin/AdminManageUsers";
+import AdminSettingsMaintenance from "./pages/admin/AdminSettingsMaintenance";
+
+class RouteErrorBoundary extends React.Component {
+    state = { hasError: false };
+
+    static getDerivedStateFromError() {
+        return { hasError: true };
+    }
+
+    render() {
+        if (this.state.hasError) {
+            return (
+                <div className="p-5 text-center">
+                    <h2>Something went wrong.</h2>
+                    <button
+                        className="btn btn-dark mt-2"
+                        onClick={() => window.location.reload()}
+                    >
+                        Reload page
+                    </button>
+                </div>
+            );
+        }
+        return this.props.children;
+    }
+}
+
+function Shell({ children }) {
+    const location = useLocation();
+    useEffect(() => {
+        window.scrollTo({ top: 0, behavior: "auto" });
+        window.requestAnimationFrame(() => {
+            const heading = document.querySelector("main h1");
+            if (!heading) return;
+            heading.tabIndex = -1;
+            heading.focus();
+        });
+    }, [location.pathname]);
+    return children;
+}
+
+function EmployeeShell() {
+    return (
+        <Shell>
+            <EmployeeDataProvider>
+                <EmployeeLayout>
+                    <RouteErrorBoundary>
+                        <Outlet />
+                    </RouteErrorBoundary>
+                </EmployeeLayout>
+            </EmployeeDataProvider>
+        </Shell>
+    );
+}
+
+function AdminShell() {
+    return (
+        <Shell>
+            <AdminDataProvider>
+                <AdminLayout>
+                    <RouteErrorBoundary>
+                        <Outlet />
+                    </RouteErrorBoundary>
+                </AdminLayout>
+            </AdminDataProvider>
+        </Shell>
+    );
+}
+
+export default function App() {
+    return (
+        <AuthProvider>
+            <BrowserRouter>
+                <Routes>
+                    <Route
+                        path="/"
+                        element={<Navigate to="/login" replace />}
+                    />
+                    <Route path="/login" element={<LoginPortal />} />
+
+                    <Route element={<ProtectedRoute roles={["employee"]} />}>
+                        <Route element={<EmployeeShell />}>
+                            <Route
+                                path="/employee/ordering"
+                                element={<EmployeeOrdering />}
+                            />
+                            <Route
+                                path="/employee/inventory"
+                                element={<EmployeeInventory />}
+                            />
+                            <Route
+                                path="/employee/transactions"
+                                element={<EmployeeTransactions />}
+                            />
+                            <Route
+                                path="/employee/settings-profile"
+                                element={<EmployeeSettingsProfile />}
+                            />
+                        </Route>
+                    </Route>
+
+                    <Route element={<ProtectedRoute roles={["admin"]} />}>
+                        <Route element={<AdminShell />}>
+                            <Route
+                                path="/admin/dashboard"
+                                element={<AdminDashboard />}
+                            />
+                            <Route
+                                path="/admin/orders"
+                                element={<AdminOrders />}
+                            />
+                            <Route
+                                path="/admin/inventory"
+                                element={<AdminInventory />}
+                            />
+                            <Route
+                                path="/admin/manage-users"
+                                element={<AdminManageUsers />}
+                            />
+                            <Route
+                                path="/admin/settings-maintenance"
+                                element={<AdminSettingsMaintenance />}
+                            />
+                        </Route>
+                    </Route>
+
+                    <Route
+                        path="*"
+                        element={<Navigate to="/login" replace />}
+                    />
+                </Routes>
+            </BrowserRouter>
+        </AuthProvider>
+    );
+}
