@@ -111,7 +111,7 @@ export default function LoginPortal() {
         const homePath =
             profile.role === "admin"
                 ? "/admin/dashboard"
-                : "/employee/ordering";
+                : "/employee/dashboard";
         return <Navigate to={homePath} replace />;
     }
 
@@ -180,7 +180,7 @@ export default function LoginPortal() {
                 return;
             }
             setFailedAttempts(0);
-            navigate("/employee/ordering", { replace: true });
+            navigate("/employee/dashboard", { replace: true });
             return;
         }
 

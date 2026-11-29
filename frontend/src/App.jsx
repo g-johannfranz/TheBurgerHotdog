@@ -18,6 +18,7 @@ import AdminLayout from "./components/admin/AdminLayout";
 import LoginPortal from "./pages/LoginPortal";
 
 import EmployeeOrdering from "./pages/employee/EmployeeOrdering";
+import EmployeeDashboard from "./pages/employee/EmployeeDashboard";
 import EmployeeInventory from "./pages/employee/EmployeeInventory";
 import EmployeeTransactions from "./pages/employee/EmployeeTransactions";
 import EmployeeSettingsProfile from "./pages/employee/EmployeeSettingsProfile";
@@ -108,6 +109,19 @@ export default function App() {
 
                     <Route element={<ProtectedRoute roles={["employee"]} />}>
                         <Route element={<EmployeeShell />}>
+                            <Route
+                                path="/employee"
+                                element={
+                                    <Navigate
+                                        to="/employee/dashboard"
+                                        replace
+                                    />
+                                }
+                            />
+                            <Route
+                                path="/employee/dashboard"
+                                element={<EmployeeDashboard />}
+                            />
                             <Route
                                 path="/employee/ordering"
                                 element={<EmployeeOrdering />}

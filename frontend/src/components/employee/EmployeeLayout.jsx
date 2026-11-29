@@ -9,9 +9,9 @@ export default function EmployeeLayout({ children }) {
     const navigate = useNavigate();
     const { profile, signOut } = useAuth();
     const { activeOrdersCount } = useEmployeeData();
-    const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-
-    const closeSidebar = () => setIsSidebarOpen(false);
+    const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() =>
+        typeof window !== "undefined" && window.innerWidth <= 767,
+    );
 
     const handleLogout = async () => {
         await signOut();
@@ -19,6 +19,12 @@ export default function EmployeeLayout({ children }) {
     };
 
     const navItems = [
+        {
+            to: "/employee/dashboard",
+            label: "Dashboard",
+            icon: "fa-solid fa-chart-line",
+            badge: null,
+        },
         {
             to: "/employee/ordering",
             label: "Customer Ordering",
@@ -54,19 +60,16 @@ export default function EmployeeLayout({ children }) {
 
     return (
         <div className={styles.layoutWrapper}>
-            {isSidebarOpen && (
-                <div className={styles.backdrop} onClick={closeSidebar}></div>
-            )}
-
             <aside
-                className={`${styles.sidebar} ${isSidebarOpen ? styles.sidebarOpen : ""}`}
+                id="employee-navigation"
+                className={`${styles.sidebar} ${isSidebarCollapsed ? styles.sidebarCollapsed : ""}`}
             >
                 <div className={styles.sidebarBrand}>
                     <div className="d-flex align-items-center gap-2">
-                        <div className={styles.brandMark}>
+                        <div className={styles.brandMark} title="Employee Station">
                             <i className="fa-solid fa-burger"></i>
                         </div>
-                        <div>
+                        <div className={styles.brandCopy}>
                             <h2>
                                 THE
                                 <span className={styles.brandAccent}>
@@ -77,14 +80,6 @@ export default function EmployeeLayout({ children }) {
                             <p>Employee Station</p>
                         </div>
                     </div>
-                    <button
-                        type="button"
-                        className={styles.closeBtn}
-                        aria-label="Close menu"
-                        onClick={closeSidebar}
-                    >
-                        <i className="fa-solid fa-xmark"></i>
-                    </button>
                 </div>
 
                 <nav
@@ -98,12 +93,14 @@ export default function EmployeeLayout({ children }) {
                             <Link
                                 key={item.to}
                                 to={item.to}
-                                onClick={closeSidebar}
+                                title={item.label}
                                 className={`${styles.navItem} ${isActive ? styles.active : ""}`}
                             >
                                 <span className={styles.navItemLeft}>
                                     <i className={item.icon}></i>
-                                    <span>{item.label}</span>
+                                    <span className={styles.navText}>
+                                        {item.label}
+                                    </span>
                                 </span>
                                 {item.badge !== null && (
                                     <span className={styles.navBadge}>
@@ -119,22 +116,39 @@ export default function EmployeeLayout({ children }) {
                     <button
                         type="button"
                         className={styles.logoutBtn}
+                        title="Log Out"
+                        aria-label="Log Out"
                         onClick={handleLogout}
                     >
                         <i className="fa-solid fa-right-from-bracket"></i>
-                        <span>Log Out</span>
+                        <span className={styles.navText}>Log Out</span>
                     </button>
                 </div>
             </aside>
 
-            <div className={styles.mainContent}>
+            <div
+                className={`${styles.mainContent} ${isSidebarCollapsed ? styles.mainContentCollapsed : ""}`}
+            >
                 <header className={styles.topbar}>
                     <div className="d-flex align-items-center gap-3">
                         <button
                             type="button"
                             className={styles.menuToggle}
-                            aria-label="Open menu"
-                            onClick={() => setIsSidebarOpen(true)}
+                            aria-label={
+                                isSidebarCollapsed
+                                    ? "Expand navigation"
+                                    : "Collapse navigation"
+                            }
+                            aria-expanded={!isSidebarCollapsed}
+                            aria-controls="employee-navigation"
+                            title={
+                                isSidebarCollapsed
+                                    ? "Expand navigation"
+                                    : "Collapse navigation"
+                            }
+                            onClick={() =>
+                                setIsSidebarCollapsed((collapsed) => !collapsed)
+                            }
                         >
                             <i className="fa-solid fa-bars"></i>
                         </button>
