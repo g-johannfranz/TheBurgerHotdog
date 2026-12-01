@@ -3,6 +3,7 @@ import {
     getIngredientStatus,
     useEmployeeData,
 } from "../../context/EmployeeDataContext";
+import { numericInputProps } from "../../lib/validation";
 import styles from "./EmployeeInventory.module.css";
 
 export default function EmployeeInventory() {
@@ -15,6 +16,7 @@ export default function EmployeeInventory() {
     const [expirationDate, setExpirationDate] = useState("");
     const [quantity, setQuantity] = useState("10");
     const [scanMessage, setScanMessage] = useState("");
+    const [scanError, setScanError] = useState(false);
 
     const [searchTerm, setSearchTerm] = useState("");
     const [statusFilter, setStatusFilter] = useState("All");
@@ -63,28 +65,34 @@ export default function EmployeeInventory() {
         }
     };
 
-    const handleSaveInventory = (e) => {
+    const handleSaveInventory = async (e) => {
         e.preventDefault();
         if (!productName.trim()) {
             setScanMessage("Please enter or scan a product name first.");
+            setScanError(true);
             return;
         }
 
-        logInventoryScan({
-            code: scannedCode,
-            productName: productName.trim(),
-            expirationDate,
-            quantity,
-        });
-
-        setScanMessage(
-            `Saved +${quantity} ${productName.trim()} to store inventory!`,
-        );
-        setScannedCode("");
-        setProductName("");
-        setExpirationDate("");
-        setQuantity("10");
-        codeInputRef.current?.focus();
+        setScanError(false);
+        try {
+            await logInventoryScan({
+                code: scannedCode,
+                productName: productName.trim(),
+                expirationDate,
+                quantity,
+            });
+            setScanMessage(
+                `Added ${quantity} ${productName.trim()} to store inventory.`,
+            );
+            setScannedCode("");
+            setProductName("");
+            setExpirationDate("");
+            setQuantity("10");
+            codeInputRef.current?.focus();
+        } catch (error) {
+            setScanMessage(error.message);
+            setScanError(true);
+        }
     };
 
     const handleClearScan = () => {
@@ -93,6 +101,7 @@ export default function EmployeeInventory() {
         setExpirationDate("");
         setQuantity("10");
         setScanMessage("");
+        setScanError(false);
         codeInputRef.current?.focus();
     };
 
@@ -120,8 +129,8 @@ export default function EmployeeInventory() {
             <div className="mb-3">
                 <h1 className={styles.pageTitle}>STORE INVENTORY</h1>
                 <p className="text-muted small mb-0">
-                    Scan item barcodes or QR codes to log deliveries and monitor
-                    ingredient stock.
+                    Add deliveries and monitor ingredient stock. Scan a product
+                    code or enter item details manually.
                 </p>
             </div>
 
@@ -129,15 +138,14 @@ export default function EmployeeInventory() {
                 className={`${styles.scannerBanner} mb-4 d-flex flex-wrap justify-content-between align-items-center gap-3`}
             >
                 <div className="d-flex align-items-center gap-3">
-                    <span className={styles.pulseDot}></span>
+                    <i className="fa-solid fa-box-open fs-4"></i>
                     <div>
                         <div className="fw-bold">
-                            <i className="fa-solid fa-barcode me-2"></i>
-                            Barcode &amp; QR Scanner Connected
+                            Update Inventory
                         </div>
                         <small className="opacity-75">
-                            Point scanner at any package or click a test barcode
-                            below to auto-fill.
+                            Scan a product code or choose a sample item to
+                            quickly fill in its details.
                         </small>
                     </div>
                 </div>
@@ -150,7 +158,7 @@ export default function EmployeeInventory() {
                             className="btn btn-sm btn-outline-light"
                             onClick={() => applyScannedPayload(sample.code)}
                         >
-                            Test Scan: {sample.productName}
+                            Sample: {sample.productName}
                         </button>
                     ))}
                 </div>
@@ -167,13 +175,25 @@ export default function EmployeeInventory() {
 
                         {scanMessage && (
                             <div
-                                className="alert py-2 px-3 small mb-3"
+                                className={`alert py-2 px-3 small mb-3 ${
+                                    scanError ? "alert-danger" : ""
+                                }`}
                                 style={{
-                                    backgroundColor: "#dfeee4",
-                                    borderColor: "var(--brand-success)",
+                                    backgroundColor: scanError
+                                        ? "#fbe4e1"
+                                        : "#dfeee4",
+                                    borderColor: scanError
+                                        ? "var(--brand-danger)"
+                                        : "var(--brand-success)",
                                 }}
                             >
-                                <i className="fa-solid fa-circle-check text-success me-2"></i>
+                                <i
+                                    className={`fa-solid ${
+                                        scanError
+                                            ? "fa-circle-exclamation text-danger"
+                                            : "fa-circle-check text-success"
+                                    } me-2`}
+                                ></i>
                                 {scanMessage}
                             </div>
                         )}
@@ -235,7 +255,6 @@ export default function EmployeeInventory() {
                                         onChange={(e) =>
                                             setExpirationDate(e.target.value)
                                         }
-                                        required
                                     />
                                 </div>
                                 <div className="col-12 col-sm-5">
@@ -250,6 +269,7 @@ export default function EmployeeInventory() {
                                         onChange={(e) =>
                                             setQuantity(e.target.value)
                                         }
+                                        {...numericInputProps()}
                                         required
                                     />
                                 </div>

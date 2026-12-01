@@ -29,10 +29,14 @@ export default function EmployeeSettingsProfile() {
         }
     };
 
-    const handlePreferenceChange = (partial) => {
-        updatePreferences(partial);
-        setSavedNotice("Session preferences saved.");
-        window.setTimeout(() => setSavedNotice(""), 2000);
+    const handlePreferenceChange = async (partial) => {
+        try {
+            await updatePreferences(partial);
+            setSavedNotice("Session preferences saved.");
+            window.setTimeout(() => setSavedNotice(""), 2000);
+        } catch (error) {
+            setSavedNotice(error.message);
+        }
     };
 
     const handleLogout = async () => {
@@ -116,23 +120,20 @@ export default function EmployeeSettingsProfile() {
                     <div className="d-flex flex-column gap-4">
                         <div className={styles.panelCard}>
                             <h2 className="h5 fw-bold mb-3">
-                                Station &amp; Service Status
+                                Station &amp; Services
                             </h2>
                             <div className="d-flex flex-column gap-2">
                                 <div className={styles.hardwareRow}>
                                     <div>
                                         <div className="fw-semibold small">
-                                            <i className="fa-solid fa-barcode me-2"></i>
-                                            Barcode / QR Scanner
+                                            <i className="fa-solid fa-boxes-stacked me-2"></i>
+                                            Inventory Updates
                                         </div>
                                         <small className="text-muted">
-                                            Connected and ready for inventory
-                                            scanning
+                                            Add deliveries and update item
+                                            quantities from the inventory page
                                         </small>
                                     </div>
-                                    <span className={styles.statusOnline}>
-                                        Connected
-                                    </span>
                                 </div>
 
                                 <div className={styles.hardwareRow}>
@@ -158,15 +159,14 @@ export default function EmployeeSettingsProfile() {
                                     <div>
                                         <div className="fw-semibold small">
                                             <i className="fa-solid fa-credit-card me-2"></i>
-                                            HitPay Online Payment
+                                            Online Payment
                                         </div>
                                         <small className="text-muted">
-                                            GCash, Maya, QRPh, and Card checkout
-                                            active
+                                            Online and cash payments are recorded.
                                         </small>
                                     </div>
                                     <span className={styles.statusOnline}>
-                                        Connected
+                                        Manual confirmation
                                     </span>
                                 </div>
 
@@ -174,15 +174,14 @@ export default function EmployeeSettingsProfile() {
                                     <div>
                                         <div className="fw-semibold small">
                                             <i className="fa-solid fa-envelope-open-text me-2"></i>
-                                            Email (Brevo) &amp; Text (SMS)
-                                            Alerts
+                                            Customer Email Notifications
                                         </div>
                                         <small className="text-muted">
-                                            Customer receipt notifications ready
+                                            Email delivery is not configured.
                                         </small>
                                     </div>
                                     <span className={styles.statusOnline}>
-                                        Ready
+                                        Not configured
                                     </span>
                                 </div>
                             </div>

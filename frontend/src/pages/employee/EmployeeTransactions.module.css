@@ -29,6 +29,203 @@
     padding: 20px;
 }
 
+.salesChartCard {
+    min-width: 0;
+}
+
+.chartHeader {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 10px;
+}
+
+.selectedSales {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    padding: 8px 11px;
+    background-color: #ffffff;
+    border: 1px solid var(--brand-border);
+    border-radius: 9px;
+    font-size: 0.72rem;
+}
+
+.selectedSales span {
+    color: #716b60;
+}
+
+.selectedSales strong {
+    font-size: 0.92rem;
+}
+
+.trendMetrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.trendMetrics > div {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 11px;
+    background-color: #ffffff;
+    border: 1px solid var(--brand-border);
+    border-radius: 9px;
+}
+
+.trendMetrics span {
+    color: #716b60;
+    font-size: 0.7rem;
+    font-weight: 600;
+}
+
+.trendMetrics strong {
+    font-size: 0.94rem;
+}
+
+.trendUp {
+    color: var(--brand-success);
+}
+
+.trendDown {
+    color: var(--brand-danger);
+}
+
+.salesChartViewport {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.salesChart {
+    display: block;
+    width: 100%;
+    min-width: 760px;
+    height: auto;
+    overflow: visible;
+}
+
+.chartGridLine {
+    stroke: var(--brand-border);
+    stroke-dasharray: 4 5;
+    stroke-width: 1;
+}
+
+.salesLine {
+    fill: none;
+    stroke: var(--brand-dark);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2.5;
+}
+
+.salesArea {
+    fill: url("#sales-area-gradient");
+    stroke: none;
+}
+
+.trendline {
+    fill: none;
+    stroke: var(--brand-primary-hover);
+    stroke-dasharray: 6 5;
+    stroke-linecap: round;
+    stroke-width: 2;
+}
+
+.salesPoint {
+    fill: var(--brand-primary);
+    stroke: var(--brand-dark);
+    stroke-width: 2;
+}
+
+.salesMarker {
+    cursor: pointer;
+    outline: none;
+}
+
+.salesMarker:focus-visible .salesPoint {
+    stroke: var(--brand-primary-hover);
+    stroke-width: 4;
+}
+
+.salesValue {
+    fill: var(--brand-dark);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.salesDate {
+    fill: #716b60;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.chartLegend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px;
+    padding-top: 8px;
+}
+
+.chartLegend > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #716b60;
+    font-size: 0.7rem;
+}
+
+.chartLegend small {
+    margin-left: auto;
+    color: #716b60;
+    font-size: 0.68rem;
+}
+
+.legendSales,
+.legendTrend {
+    display: inline-block;
+    width: 16px;
+    height: 3px;
+    background-color: var(--brand-dark);
+    border-radius: 99px;
+}
+
+.legendTrend {
+    background: repeating-linear-gradient(
+        to right,
+        var(--brand-primary-hover) 0 4px,
+        transparent 4px 7px
+    );
+}
+
+.emptySalesChart {
+    display: grid;
+    min-height: 120px;
+    place-items: center;
+    color: #716b60;
+    font-size: 0.86rem;
+}
+
+@media (max-width: 575.98px) {
+    .chartHeader {
+        align-items: flex-start;
+    }
+
+    .trendMetrics {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .chartLegend small {
+        width: 100%;
+        margin-left: 0;
+    }
+}
+
 .modalBackdrop {
     position: fixed;
     inset: 0;

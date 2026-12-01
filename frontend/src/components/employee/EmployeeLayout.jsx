@@ -8,7 +8,7 @@ export default function EmployeeLayout({ children }) {
     const location = useLocation();
     const navigate = useNavigate();
     const { profile, signOut } = useAuth();
-    const { activeOrdersCount } = useEmployeeData();
+    const { activeOrdersCount, error, dismissError } = useEmployeeData();
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() =>
         typeof window !== "undefined" && window.innerWidth <= 767,
     );
@@ -26,9 +26,15 @@ export default function EmployeeLayout({ children }) {
             badge: null,
         },
         {
-            to: "/employee/ordering",
+            to: "/kiosk",
             label: "Customer Ordering",
             icon: "fa-solid fa-cash-register",
+            badge: null,
+        },
+        {
+            to: "/employee/ordering",
+            label: "Employee POS",
+            icon: "fa-solid fa-money-bill-transfer",
             badge: activeOrdersCount > 0 ? activeOrdersCount : null,
         },
         {
@@ -154,9 +160,7 @@ export default function EmployeeLayout({ children }) {
                         </button>
 
                         <span className={styles.stationPill}>
-                            <span className={styles.statusDot}></span>
-                            {profile?.station || "Counter 1"} · Scanner &amp;
-                            Payment Ready
+                            {profile?.station || "Counter 1"} · Employee Station
                         </span>
                     </div>
 
@@ -178,7 +182,20 @@ export default function EmployeeLayout({ children }) {
                     </div>
                 </header>
 
-                <main className={styles.pageContent}>{children}</main>
+                <main className={styles.pageContent}>
+                    {error && (
+                        <div className="alert alert-danger d-flex justify-content-between align-items-center gap-2">
+                            <span>{error}</span>
+                            <button
+                                type="button"
+                                className="btn-close"
+                                aria-label="Dismiss error"
+                                onClick={dismissError}
+                            ></button>
+                        </div>
+                    )}
+                    {children}
+                </main>
             </div>
         </div>
     );

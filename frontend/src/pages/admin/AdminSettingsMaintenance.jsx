@@ -1,5 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAdminData } from "../../context/AdminDataContext";
+import {
+    isValidEmail,
+    numericInputProps,
+} from "../../lib/validation";
 import styles from "./AdminSettingsMaintenance.module.css";
 
 export default function AdminSettingsMaintenance() {
@@ -16,9 +21,10 @@ export default function AdminSettingsMaintenance() {
 
     const [activeTab, setActiveTab] = useState("recipes");
     const [statusBanner, setStatusBanner] = useState("");
+    const [errorMessage, setErrorMessage] = useState("");
 
-    const [selectedMenuId, setSelectedMenuId] = useState("MENU-01");
-    const [addIngredientId, setAddIngredientId] = useState("ING-BUN-B");
+    const [selectedMenuId, setSelectedMenuId] = useState("");
+    const [addIngredientId, setAddIngredientId] = useState("");
     const [addIngredientQty, setAddIngredientQty] = useState("1");
 
     const [newMenuName, setNewMenuName] = useState("");
@@ -26,8 +32,23 @@ export default function AdminSettingsMaintenance() {
     const [newMenuPrice, setNewMenuPrice] = useState("");
     const [newMenuDesc, setNewMenuDesc] = useState("");
 
-    const [scannerTestValue, setScannerTestValue] = useState("");
-    const [scannerTestResult, setScannerTestResult] = useState("");
+    const [senderEmail, setSenderEmail] = useState("");
+    const [emailSenderName, setEmailSenderName] = useState("");
+    const [smsProviderName, setSmsProviderName] = useState("");
+
+    /* eslint-disable react-hooks/set-state-in-effect */
+    useEffect(() => {
+        setSenderEmail(integrations.email.senderEmail || "");
+        setEmailSenderName(integrations.email.senderName || "");
+        setSmsProviderName(integrations.sms.providerName || "");
+    }, [
+        integrations.email.senderEmail,
+        integrations.email.senderName,
+        integrations.sms.providerName,
+    ]);
+    /* eslint-enable react-hooks/set-state-in-effect */
+
+    const selectedIngredientId = addIngredientId || ingredients[0]?.id || "";
 
     const flashBanner = (msg) => {
         setStatusBanner(msg);
@@ -41,13 +62,17 @@ export default function AdminSettingsMaintenance() {
         [menuWithStock, selectedMenuId],
     );
 
-    const handleAddRecipeIngredient = (e) => {
+    const handleAddRecipeIngredient = async (e) => {
         e.preventDefault();
         if (!selectedMenu) return;
-        const qty = Math.max(1, Number(addIngredientQty) || 1);
+        const qty = Number(addIngredientQty);
+        if (!Number.isFinite(qty) || qty <= 0 || !selectedIngredientId) {
+            setErrorMessage("Choose an ingredient and enter a positive quantity.");
+            return;
+        }
         const existing = selectedMenu.recipe || [];
         const foundIndex = existing.findIndex(
-            (r) => r.ingredientId === addIngredientId,
+            (r) => r.ingredientId === selectedIngredientId,
         );
 
         const nextRecipe =
@@ -55,35 +80,79 @@ export default function AdminSettingsMaintenance() {
                 ? existing.map((r, idx) =>
                       idx === foundIndex ? { ...r, qty } : r,
                   )
-                : [...existing, { ingredientId: addIngredientId, qty }];
+                : [...existing, { ingredientId: selectedIngredientId, qty }];
 
-        saveMenuRecipe(selectedMenu.id, nextRecipe);
-        flashBanner(`Updated ingredients for ${selectedMenu.name}.`);
+        setErrorMessage("");
+        try {
+            await saveMenuRecipe(selectedMenu.id, nextRecipe);
+            flashBanner(`Updated ingredients for ${selectedMenu.name}.`);
+        } catch (error) {
+            setErrorMessage(error.message);
+        }
     };
 
-    const handleRemoveRecipeIngredient = (ingredientId) => {
+    const handleRemoveRecipeIngredient = async (ingredientId) => {
         if (!selectedMenu) return;
         const nextRecipe = (selectedMenu.recipe || []).filter(
             (r) => r.ingredientId !== ingredientId,
         );
-        saveMenuRecipe(selectedMenu.id, nextRecipe);
-        flashBanner(`Removed ingredient from ${selectedMenu.name}.`);
+        try {
+            await saveMenuRecipe(selectedMenu.id, nextRecipe);
+            flashBanner(`Removed ingredient from ${selectedMenu.name}.`);
+        } catch (error) {
+            setErrorMessage(error.message);
+        }
     };
 
-    const handleCreateMenuItem = (e) => {
+    const handleCreateMenuItem = async (e) => {
         e.preventDefault();
-        if (!newMenuName.trim() || !newMenuPrice) return;
-        addMenuItem({
-            name: newMenuName.trim(),
-            category: newMenuCategory,
-            price: Number(newMenuPrice),
-            description:
-                newMenuDesc.trim() || "Freshly prepared at TheBurgerHotdog.",
-        });
-        flashBanner(`Added "${newMenuName.trim()}" to the menu.`);
-        setNewMenuName("");
-        setNewMenuPrice("");
-        setNewMenuDesc("");
+        if (!newMenuName.trim() || !newMenuPrice || Number(newMenuPrice) <= 0) {
+            setErrorMessage("Enter an item name and a price greater than zero.");
+            return;
+        }
+        try {
+            await addMenuItem({
+                name: newMenuName.trim(),
+                category: newMenuCategory,
+                price: Number(newMenuPrice),
+                description:
+                    newMenuDesc.trim() || "Freshly prepared at TheBurgerHotdog.",
+            });
+            flashBanner(`Added "${newMenuName.trim()}" to the menu.`);
+            setNewMenuName("");
+            setNewMenuPrice("");
+            setNewMenuDesc("");
+            setErrorMessage("");
+        } catch (error) {
+            setErrorMessage(error.message);
+        }
+    };
+
+    const handleSaveSettings = async (channel, updates, message) => {
+        if (
+            channel === "email" &&
+            updates.senderEmail &&
+            !isValidEmail(updates.senderEmail)
+        ) {
+            setErrorMessage("Enter a valid sender email address.");
+            return;
+        }
+        setErrorMessage("");
+        try {
+            await updateIntegration(channel, updates);
+            flashBanner(message);
+        } catch (error) {
+            setErrorMessage(error.message);
+        }
+    };
+
+    const handleMenuItemUpdate = async (menuId, updates) => {
+        setErrorMessage("");
+        try {
+            await updateMenuItem(menuId, updates);
+        } catch (error) {
+            setErrorMessage(error.message);
+        }
     };
 
     const handleExportBackup = () => {
@@ -120,7 +189,7 @@ export default function AdminSettingsMaintenance() {
                     { id: "recipes", label: "1. Menu Recipes (Auto-Stock)" },
                     { id: "menu", label: "2. Menu & Prices" },
                     { id: "integrations", label: "3. Payments & Alerts" },
-                    { id: "maintenance", label: "4. Scanner & Backup" },
+                    { id: "maintenance", label: "4. Devices & Backup" },
                 ].map((tab) => (
                     <button
                         key={tab.id}
@@ -145,6 +214,11 @@ export default function AdminSettingsMaintenance() {
                 >
                     <i className="fa-solid fa-circle-check text-success me-2"></i>
                     {statusBanner}
+                </div>
+            )}
+            {errorMessage && (
+                <div className="alert alert-danger py-2 px-3 small mb-3" role="alert">
+                    {errorMessage}
                 </div>
             )}
 
@@ -205,7 +279,7 @@ export default function AdminSettingsMaintenance() {
                                     <div className="col-8">
                                         <select
                                             className="form-select form-select-sm"
-                                            value={addIngredientId}
+                                            value={selectedIngredientId}
                                             onChange={(e) =>
                                                 setAddIngredientId(
                                                     e.target.value,
@@ -226,13 +300,15 @@ export default function AdminSettingsMaintenance() {
                                         <input
                                             type="number"
                                             className="form-control form-control-sm"
-                                            min="1"
+                                            min="0.001"
+                                            step="0.001"
                                             value={addIngredientQty}
                                             onChange={(e) =>
                                                 setAddIngredientQty(
                                                     e.target.value,
                                                 )
                                             }
+                                            {...numericInputProps()}
                                         />
                                     </div>
                                 </div>
@@ -394,12 +470,14 @@ export default function AdminSettingsMaintenance() {
                                         <input
                                             type="number"
                                             className="form-control form-control-sm"
-                                            min="1"
+                                            min="0.01"
+                                            step="0.01"
                                             placeholder="129"
                                             value={newMenuPrice}
                                             onChange={(e) =>
                                                 setNewMenuPrice(e.target.value)
                                             }
+                                            {...numericInputProps()}
                                             required
                                         />
                                     </div>
@@ -457,21 +535,34 @@ export default function AdminSettingsMaintenance() {
                                                     <input
                                                         type="number"
                                                         className="form-control form-control-sm"
-                                                        value={item.price}
-                                                        min="1"
-                                                        onChange={(e) =>
-                                                            updateMenuItem(
-                                                                item.id,
-                                                                {
-                                                                    price:
-                                                                        Number(
-                                                                            e
-                                                                                .target
-                                                                                .value,
-                                                                        ) || 0,
-                                                                },
-                                                            )
-                                                        }
+                                                        key={`${item.id}-${item.price}`}
+                                                        defaultValue={item.price}
+                                                        min="0.01"
+                                                        step="0.01"
+                                                        onBlur={(event) => {
+                                                            const price = Number(
+                                                                event.target.value,
+                                                            );
+                                                            if (
+                                                                Number.isFinite(price) &&
+                                                                price > 0 &&
+                                                                price !== item.price
+                                                            ) {
+                                                                handleMenuItemUpdate(
+                                                                    item.id,
+                                                                    { price },
+                                                                );
+                                                            } else if (
+                                                                !Number.isFinite(
+                                                                    price,
+                                                                ) ||
+                                                                price <= 0
+                                                            ) {
+                                                                event.target.value =
+                                                                    String(item.price);
+                                                            }
+                                                        }}
+                                                        {...numericInputProps()}
                                                     />
                                                 </td>
                                                 <td>
@@ -496,12 +587,10 @@ export default function AdminSettingsMaintenance() {
                                                                 item.active
                                                             }
                                                             onChange={(e) =>
-                                                                updateMenuItem(
+                                                                handleMenuItemUpdate(
                                                                     item.id,
                                                                     {
-                                                                        active: e
-                                                                            .target
-                                                                            .checked,
+                                                                        active: e.target.checked,
                                                                     },
                                                                 )
                                                             }
@@ -524,36 +613,43 @@ export default function AdminSettingsMaintenance() {
                         <div className={`${styles.panelCard} h-100`}>
                             <div className="d-flex justify-content-between align-items-center mb-2">
                                 <h2 className="h6 fw-bold mb-0">
-                                    HitPay Online Payment
+                                    Online Payment
                                 </h2>
-                                <span className="badge bg-success">
-                                    {integrations.hitpay.webhookStatus}
+                                <span className="badge bg-secondary">
+                                    {integrations.payment.status}
                                 </span>
                             </div>
                             <p className="small text-muted">
-                                Accepts GCash, Maya, QRPh, and Card payments at
-                                the counter.
+                                No payment processor is connected. Staff must
+                                confirm received payments before an order is
+                                prepared.
                             </p>
                             <div className="small mb-3">
                                 <div>
-                                    <strong>Account:</strong>{" "}
-                                    {integrations.hitpay.businessName}
-                                </div>
-                                <div>
-                                    <strong>API Key:</strong>{" "}
-                                    {integrations.hitpay.apiKeyMask}
+                                    <strong>Online checkout:</strong>{" "}
+                                    {integrations.payment.enabled
+                                        ? "Enabled for manual confirmation"
+                                        : "Disabled"}
                                 </div>
                             </div>
                             <button
                                 type="button"
                                 className="btn btn-sm btn-outline-dark w-100"
                                 onClick={() =>
-                                    flashBanner(
-                                        "HitPay connection tested and working.",
+                                    handleSaveSettings(
+                                        "payment",
+                                        {
+                                            enabled: !integrations.payment.enabled,
+                                        },
+                                        integrations.payment.enabled
+                                            ? "Online checkout disabled."
+                                            : "Online checkout enabled for manual payment confirmation.",
                                     )
                                 }
                             >
-                                Test HitPay Connection
+                                {integrations.payment.enabled
+                                    ? "Disable Online Checkout"
+                                    : "Enable Online Checkout"}
                             </button>
                         </div>
                     </div>
@@ -562,15 +658,15 @@ export default function AdminSettingsMaintenance() {
                         <div className={`${styles.panelCard} h-100`}>
                             <div className="d-flex justify-content-between align-items-center mb-2">
                                 <h2 className="h6 fw-bold mb-0">
-                                    Brevo Email Receipts
+                                    Customer Email Notifications
                                 </h2>
-                                <span className="badge bg-success">
-                                    {integrations.brevo.status}
+                                <span className="badge bg-secondary">
+                                    {integrations.email.status}
                                 </span>
                             </div>
                             <p className="small text-muted">
-                                Sends digital receipts and order updates to
-                                customer emails.
+                                Sender details can be saved here, but email
+                                delivery is not configured.
                             </p>
                             <div className="mb-2">
                                 <label className="form-label small fw-bold">
@@ -579,11 +675,23 @@ export default function AdminSettingsMaintenance() {
                                 <input
                                     type="email"
                                     className="form-control form-control-sm"
-                                    value={integrations.brevo.senderEmail}
-                                    onChange={(e) =>
-                                        updateIntegration("brevo", {
-                                            senderEmail: e.target.value,
-                                        })
+                                    value={senderEmail}
+                                    onChange={(event) =>
+                                        setSenderEmail(event.target.value)
+                                    }
+                                />
+                            </div>
+                            <div className="mb-3">
+                                <label className="form-label small fw-bold">
+                                    Sender Name
+                                </label>
+                                <input
+                                    type="text"
+                                    maxLength={120}
+                                    className="form-control form-control-sm"
+                                    value={emailSenderName}
+                                    onChange={(event) =>
+                                        setEmailSenderName(event.target.value)
                                     }
                                 />
                             </div>
@@ -591,10 +699,17 @@ export default function AdminSettingsMaintenance() {
                                 type="button"
                                 className="btn btn-sm btn-outline-dark w-100"
                                 onClick={() =>
-                                    flashBanner("Saved Brevo email settings.")
+                                    handleSaveSettings(
+                                        "email",
+                                        {
+                                            senderEmail,
+                                            senderName: emailSenderName,
+                                        },
+                                        "Saved email sender details. Delivery remains unconfigured.",
+                                    )
                                 }
                             >
-                                Save Email Settings
+                                Save Sender Details
                             </button>
                         </div>
                     </div>
@@ -603,44 +718,41 @@ export default function AdminSettingsMaintenance() {
                         <div className={`${styles.panelCard} h-100`}>
                             <div className="d-flex justify-content-between align-items-center mb-2">
                                 <h2 className="h6 fw-bold mb-0">
-                                    Text (SMS) Alerts
+                                    Text Message Notifications
                                 </h2>
-                                <span className="badge bg-success">
+                                <span className="badge bg-secondary">
                                     {integrations.sms.status}
                                 </span>
                             </div>
                             <p className="small text-muted">
-                                Sends order status text messages to customer
-                                mobile numbers.
+                                No text message delivery service is connected.
                             </p>
                             <div className="mb-2">
                                 <label className="form-label small fw-bold">
-                                    SMS Provider
+                                    Service Name
                                 </label>
-                                <select
-                                    className="form-select form-select-sm"
-                                    value={integrations.sms.provider}
-                                    onChange={(e) =>
-                                        updateIntegration("sms", {
-                                            provider: e.target.value,
-                                        })
+                                <input
+                                    type="text"
+                                    maxLength={120}
+                                    className="form-control form-control-sm"
+                                    value={smsProviderName}
+                                    onChange={(event) =>
+                                        setSmsProviderName(event.target.value)
                                     }
-                                >
-                                    <option value="Semaphore PH">
-                                        Semaphore PH
-                                    </option>
-                                    <option value="Twilio">Twilio</option>
-                                    <option value="Vonage">Vonage</option>
-                                </select>
+                                />
                             </div>
                             <button
                                 type="button"
                                 className="btn btn-sm btn-outline-dark w-100"
                                 onClick={() =>
-                                    flashBanner("Saved Text (SMS) settings.")
+                                    handleSaveSettings(
+                                        "sms",
+                                        { providerName: smsProviderName },
+                                        "Saved text message service details.",
+                                    )
                                 }
                             >
-                                Save SMS Settings
+                                Save Service Details
                             </button>
                         </div>
                     </div>
@@ -677,7 +789,7 @@ export default function AdminSettingsMaintenance() {
                                                     {log.recipient}
                                                 </td>
                                                 <td>
-                                                    <span className="badge bg-success">
+                                                    <span className={`badge ${log.status === "Sent" || log.status === "Delivered" ? "bg-success" : "bg-warning text-dark"}`}>
                                                         {log.status}
                                                     </span>
                                                 </td>
@@ -696,32 +808,19 @@ export default function AdminSettingsMaintenance() {
                     <div className="col-12 col-md-6">
                         <div className={`${styles.panelCard} h-100`}>
                             <h2 className="h5 fw-bold mb-1">
-                                Barcode &amp; QR Scanner Test
+                                Inventory Entry
                             </h2>
                             <p className="small text-muted mb-3">
-                                Click inside the box below and scan any package
-                                barcode to verify scanner input.
+                                Stock can be added or adjusted manually. A
+                                barcode reader is optional and is not required
+                                for inventory updates.
                             </p>
-                            <input
-                                type="text"
-                                className="form-control mb-2"
-                                placeholder="Scan a barcode here..."
-                                value={scannerTestValue}
-                                onChange={(e) => {
-                                    setScannerTestValue(e.target.value);
-                                    setScannerTestResult(
-                                        e.target.value
-                                            ? `Scanner received: "${e.target.value}"`
-                                            : "",
-                                    );
-                                }}
-                            />
-                            {scannerTestResult && (
-                                <div className="small text-success fw-semibold">
-                                    <i className="fa-solid fa-circle-check me-1"></i>
-                                    {scannerTestResult}
-                                </div>
-                            )}
+                            <Link
+                                to="/admin/inventory"
+                                className="btn btn-sm btn-outline-dark"
+                            >
+                                Open Inventory
+                            </Link>
                         </div>
                     </div>
 

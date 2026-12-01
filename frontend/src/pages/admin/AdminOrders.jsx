@@ -1,9 +1,14 @@
 import { useMemo, useState } from "react";
 import { useAdminData } from "../../context/AdminDataContext";
+import {
+    getPaymentMethodLabel,
+    getPaymentStatusLabel,
+} from "../../lib/paymentLabels";
+import { numericInputProps } from "../../lib/validation";
 import styles from "./AdminOrders.module.css";
 
 export default function AdminOrders() {
-    const { orders, updateOrderStatus } = useAdminData();
+    const { orders, updateOrderStatus, confirmOrderPayment } = useAdminData();
 
     const [searchQuery, setSearchQuery] = useState("");
     const [statusFilter, setStatusFilter] = useState("All");
@@ -11,6 +16,8 @@ export default function AdminOrders() {
     const [dateFilter, setDateFilter] = useState("");
     const [selectedOrder, setSelectedOrder] = useState(null);
     const [cancelReason, setCancelReason] = useState("");
+    const [cashReceived, setCashReceived] = useState("");
+    const [actionError, setActionError] = useState("");
 
     const filteredOrders = useMemo(() => {
         return orders.filter((ord) => {
@@ -35,17 +42,53 @@ export default function AdminOrders() {
         return orders.find((o) => o.id === selectedOrder.id) || selectedOrder;
     }, [orders, selectedOrder]);
 
-    const handleStatusChange = (orderId, nextStatus) => {
-        updateOrderStatus(orderId, nextStatus);
+    const handleStatusChange = async (orderId, nextStatus) => {
+        setActionError("");
+        try {
+            await updateOrderStatus(orderId, nextStatus);
+        } catch (error) {
+            setActionError(error.message);
+        }
     };
 
-    const handleCancelOrder = (orderId) => {
-        updateOrderStatus(
-            orderId,
-            "Cancelled",
-            cancelReason.trim() || "Cancelled by Admin",
+    const handleCancelOrder = async (orderId) => {
+        const confirmed = window.confirm(
+            "Cancel this order? If it has been paid, the payment will be refunded.",
         );
-        setCancelReason("");
+        if (!confirmed) return;
+        setActionError("");
+        try {
+            await updateOrderStatus(
+                orderId,
+                "Cancelled",
+                cancelReason.trim() || "Cancelled by Admin",
+                true,
+            );
+            setCancelReason("");
+        } catch (error) {
+            setActionError(error.message);
+        }
+    };
+
+    const handleConfirmPayment = async (order) => {
+        const amount =
+            order.paymentMethod === "Cash" ? Number(cashReceived) : undefined;
+        if (
+            order.paymentMethod === "Cash" &&
+            (!Number.isFinite(amount) || amount < order.total)
+        ) {
+            setActionError(
+                `Cash received must be at least ₱${order.total.toLocaleString()}.`,
+            );
+            return;
+        }
+        setActionError("");
+        try {
+            await confirmOrderPayment(order.paymentId, amount);
+            setCashReceived("");
+        } catch (error) {
+            setActionError(error.message);
+        }
     };
 
     return (
@@ -57,6 +100,12 @@ export default function AdminOrders() {
                     order status or refunds.
                 </p>
             </div>
+
+            {actionError && (
+                <div className="alert alert-danger py-2 small" role="alert">
+                    {actionError}
+                </div>
+            )}
 
             <div className={styles.panelCard}>
                 <div className="row g-2 mb-3">
@@ -76,6 +125,7 @@ export default function AdminOrders() {
                             onChange={(e) => setStatusFilter(e.target.value)}
                         >
                             <option value="All">All Order Statuses</option>
+                            <option value="Pending Payment">Pending Payment</option>
                             <option value="Preparing">Preparing</option>
                             <option value="Ready">Ready</option>
                             <option value="Completed">Completed</option>
@@ -90,7 +140,7 @@ export default function AdminOrders() {
                         >
                             <option value="All">All Payments</option>
                             <option value="Cash">Cash</option>
-                            <option value="HitPay">HitPay</option>
+                            <option value="Online Payment">Online Payment</option>
                         </select>
                     </div>
                     <div className="col-12 col-md-3">
@@ -145,8 +195,14 @@ export default function AdminOrders() {
                                             ₱{ord.total.toLocaleString()}
                                         </div>
                                         <span className="text-muted">
-                                            {ord.paymentMethod} (
-                                            {ord.paymentStatus})
+                                            {getPaymentMethodLabel(
+                                                ord.paymentMethod,
+                                            )}{" "}
+                                            (
+                                            {getPaymentStatusLabel(
+                                                ord.paymentStatus,
+                                            )}
+                                            )
                                         </span>
                                     </td>
                                     <td className="small">
@@ -176,6 +232,8 @@ export default function AdminOrders() {
                                             onClick={() => {
                                                 setSelectedOrder(ord);
                                                 setCancelReason("");
+                                                setCashReceived("");
+                                                setActionError("");
                                             }}
                                         >
                                             Manage
@@ -239,8 +297,13 @@ export default function AdminOrders() {
                             </div>
                             <div>
                                 <strong>Payment:</strong>{" "}
-                                {currentModalOrder.paymentMethod} —{" "}
-                                {currentModalOrder.paymentStatus}
+                                {getPaymentMethodLabel(
+                                    currentModalOrder.paymentMethod,
+                                )}{" "}
+                                —{" "}
+                                {getPaymentStatusLabel(
+                                    currentModalOrder.paymentStatus,
+                                )}
                             </div>
                         </div>
 
@@ -273,6 +336,50 @@ export default function AdminOrders() {
                         )}
 
                         <div className="mb-3">
+                            {currentModalOrder.paymentStatus ===
+                                "Pending Payment" && (
+                                <div className="alert alert-warning small">
+                                    <div className="fw-bold mb-2">
+                                        Payment has not been confirmed.
+                                    </div>
+                                    {currentModalOrder.paymentMethod ===
+                                        "Cash" && (
+                                        <label className="form-label fw-semibold">
+                                            Cash received (₱)
+                                            <input
+                                                type="number"
+                                                min={currentModalOrder.total}
+                                                step="0.01"
+                                                className="form-control form-control-sm mt-1"
+                                                value={cashReceived}
+                                                onChange={(event) =>
+                                                    setCashReceived(
+                                                        event.target.value,
+                                                    )
+                                                }
+                                                {...numericInputProps()}
+                                            />
+                                        </label>
+                                    )}
+                                    <button
+                                        type="button"
+                                        className="btn btn-sm btn-success w-100"
+                                        disabled={!currentModalOrder.paymentId}
+                                        onClick={() =>
+                                            handleConfirmPayment(
+                                                currentModalOrder,
+                                            )
+                                        }
+                                    >
+                                        Confirm Payment Received
+                                    </button>
+                                </div>
+                            )}
+                            {actionError && (
+                                <div className="alert alert-danger py-2 small">
+                                    {actionError}
+                                </div>
+                            )}
                             <label className="form-label small fw-bold">
                                 Update Order Progress
                             </label>

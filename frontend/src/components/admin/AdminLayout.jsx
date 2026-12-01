@@ -11,7 +11,8 @@ export default function AdminLayout({ children }) {
     const location = useLocation();
     const navigate = useNavigate();
     const { profile, signOut } = useAuth();
-    const { activeOrdersCount, ingredients } = useAdminData();
+    const { activeOrdersCount, ingredients, error, dismissError } =
+        useAdminData();
 
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
     const [now, setNow] = useState(() => new Date());
@@ -88,6 +89,12 @@ export default function AdminLayout({ children }) {
                     to: "/admin/settings-maintenance",
                     label: "Settings & Maintenance",
                     icon: "fa-solid fa-sliders",
+                    badge: null,
+                },
+                {
+                    to: "/admin/audit-logs",
+                    label: "Audit Logs",
+                    icon: "fa-solid fa-clipboard-list",
                     badge: null,
                 },
             ],
@@ -221,7 +228,20 @@ export default function AdminLayout({ children }) {
                     </div>
                 </header>
 
-                <main className={styles.pageContent}>{children}</main>
+                <main className={styles.pageContent}>
+                    {error && (
+                        <div className="alert alert-danger d-flex justify-content-between align-items-center gap-2">
+                            <span>{error}</span>
+                            <button
+                                type="button"
+                                className="btn-close"
+                                aria-label="Dismiss error"
+                                onClick={dismissError}
+                            ></button>
+                        </div>
+                    )}
+                    {children}
+                </main>
             </div>
         </div>
     );

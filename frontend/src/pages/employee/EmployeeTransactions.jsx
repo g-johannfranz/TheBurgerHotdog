@@ -1,15 +1,20 @@
 import { useMemo, useState } from "react";
 import { useEmployeeData } from "../../context/EmployeeDataContext";
+import {
+    getPaymentMethodLabel,
+    getPaymentStatusLabel,
+} from "../../lib/paymentLabels";
 import styles from "./EmployeeTransactions.module.css";
 
 export default function EmployeeTransactions() {
-    const { transactions } = useEmployeeData();
+    const { transactions, salesTrend } = useEmployeeData();
 
     const [searchQuery, setSearchQuery] = useState("");
     const [methodFilter, setMethodFilter] = useState("All");
     const [statusFilter, setStatusFilter] = useState("All");
-    const [dateFilter, setDateFilter] = useState("2026-11-29");
+    const [dateFilter, setDateFilter] = useState("");
     const [selectedReceipt, setSelectedReceipt] = useState(null);
+    const [selectedSalesDate, setSelectedSalesDate] = useState("");
 
     const filteredTransactions = useMemo(() => {
         return transactions.filter((txn) => {
@@ -22,7 +27,7 @@ export default function EmployeeTransactions() {
             const matchesSearch =
                 txn.id.toLowerCase().includes(q) ||
                 txn.orderId.toLowerCase().includes(q) ||
-                (txn.hitpayReference || "").toLowerCase().includes(q);
+                (txn.paymentReference || "").toLowerCase().includes(q);
             return (
                 matchesMethod && matchesStatus && matchesDate && matchesSearch
             );
@@ -36,24 +41,108 @@ export default function EmployeeTransactions() {
         const cashTotal = paid
             .filter((t) => t.paymentMethod === "Cash")
             .reduce((sum, t) => sum + t.amount, 0);
-        const hitpayTotal = paid
-            .filter((t) => t.paymentMethod === "HitPay")
+        const onlinePaymentTotal = paid
+            .filter((t) => t.paymentMethod === "Online Payment")
             .reduce((sum, t) => sum + t.amount, 0);
 
         return {
             completedCount: paid.length,
             cashTotal,
-            hitpayTotal,
-            combinedTotal: cashTotal + hitpayTotal,
+            onlinePaymentTotal,
+            combinedTotal: cashTotal + onlinePaymentTotal,
         };
     }, [filteredTransactions]);
+
+    const dailySales = useMemo(
+        () =>
+            salesTrend
+                .filter((point) => point.sales > 0)
+                .map((point) => ({ date: point.date, sales: point.sales })),
+        [salesTrend],
+    );
+
+    const chartWidth = 1000;
+    const chartHeight = 180;
+    const chartPadding = { left: 42, right: 24, top: 22, bottom: 32 };
+    const plotWidth = chartWidth - chartPadding.left - chartPadding.right;
+    const plotHeight = chartHeight - chartPadding.top - chartPadding.bottom;
+    const maxDailySales = Math.max(
+        1,
+        ...dailySales.map((point) => point.sales),
+    );
+    const totalSales = dailySales.reduce((sum, point) => sum + point.sales, 0);
+    const firstSellingDateSales = dailySales[0]?.sales || 0;
+    const lastSellingDateSales =
+        dailySales[dailySales.length - 1]?.sales || 0;
+    const salesTrendPercent =
+        firstSellingDateSales > 0
+            ? ((lastSellingDateSales - firstSellingDateSales) /
+                  firstSellingDateSales) *
+              100
+            : 0;
+    const selectedSalesPoint =
+        dailySales.find((point) => point.date === selectedSalesDate) ||
+        dailySales[dailySales.length - 1];
+    const chartPoints = dailySales.map((point, index) => {
+        const x =
+            dailySales.length === 1
+                ? chartPadding.left + plotWidth / 2
+                : chartPadding.left +
+                  (index / (dailySales.length - 1)) * plotWidth;
+        const y =
+            chartPadding.top +
+            (1 - point.sales / maxDailySales) * plotHeight;
+        return { ...point, x, y };
+    });
+    const meanSales =
+        dailySales.reduce((sum, point) => sum + point.sales, 0) /
+        Math.max(1, dailySales.length);
+    const meanIndex = (dailySales.length - 1) / 2;
+    const slopeDenominator = dailySales.reduce(
+        (sum, _point, index) => sum + (index - meanIndex) ** 2,
+        0,
+    );
+    const trendSlope =
+        slopeDenominator > 0
+            ? dailySales.reduce(
+                  (sum, point, index) =>
+                      sum +
+                      (index - meanIndex) * (point.sales - meanSales),
+                  0,
+              ) / slopeDenominator
+            : 0;
+    const trendlinePoints = chartPoints.map((point, index) => ({
+        x: point.x,
+        y:
+            chartPadding.top +
+            (1 -
+                Math.max(
+                    0,
+                    meanSales + trendSlope * (index - meanIndex),
+                ) /
+                    maxDailySales) *
+                plotHeight,
+    }));
+    const areaPath =
+        chartPoints.length > 1
+            ? [
+                  `M ${chartPoints[0].x} ${chartHeight - chartPadding.bottom}`,
+                  ...chartPoints.map((point) => `L ${point.x} ${point.y}`),
+                  `L ${chartPoints[chartPoints.length - 1].x} ${chartHeight - chartPadding.bottom}`,
+                  "Z",
+              ].join(" ")
+            : "";
+    const dateLabel = (date, options) =>
+        new Intl.DateTimeFormat("en-PH", options).format(
+            new Date(`${date}T00:00:00Z`),
+        );
 
     return (
         <div>
             <div className="mb-3">
                 <h1 className={styles.pageTitle}>SHIFT TRANSACTIONS</h1>
                 <p className="text-muted small mb-0">
-                    Review completed Cash and HitPay payments and customer
+                    Review completed cash and online payments and customer
                     receipt alerts.
                 </p>
             </div>
@@ -82,10 +171,10 @@ export default function EmployeeTransactions() {
                 <div className="col-6 col-xl-3">
                     <div className={styles.kpiCard}>
                         <div className="small text-muted fw-semibold">
-                            HitPay Online Total
+                            Online Payment Total
                         </div>
                         <div className={styles.kpiValue}>
-                            ₱{shiftTotals.hitpayTotal.toLocaleString()}
+                            ₱{shiftTotals.onlinePaymentTotal.toLocaleString()}
                         </div>
                     </div>
                 </div>
@@ -110,13 +199,259 @@ export default function EmployeeTransactions() {
                 </div>
             </div>
 
+            <section
+                className={`${styles.panelCard} ${styles.salesChartCard} mb-4`}
+                aria-labelledby="sales-trend-title"
+            >
+                <div className={styles.chartHeader}>
+                    <div>
+                        <h2 id="sales-trend-title" className="h5 fw-bold mb-1">
+                            Sales Trend Analysis
+                        </h2>
+                        <small className="text-muted">
+                            Paid sales on actual selling dates only.
+                        </small>
+                    </div>
+                    {selectedSalesPoint && (
+                        <div className={styles.selectedSales}>
+                            <span>
+                                {dateLabel(selectedSalesPoint.date, {
+                                    month: "short",
+                                    day: "numeric",
+                                    year: "numeric",
+                                })}
+                            </span>
+                            <strong>
+                                ₱{selectedSalesPoint.sales.toLocaleString()}
+                            </strong>
+                        </div>
+                    )}
+                </div>
+
+                {dailySales.length > 0 ? (
+                    <>
+                        <div className={styles.trendMetrics}>
+                            <div>
+                                <span>Total Sales</span>
+                                <strong>₱{totalSales.toLocaleString()}</strong>
+                            </div>
+                            <div>
+                                <span>Avg. per Selling Date</span>
+                                <strong>
+                                    ₱
+                                    {Math.round(
+                                        totalSales / dailySales.length,
+                                    ).toLocaleString()}
+                                </strong>
+                            </div>
+                            <div>
+                                <span>Trend from First Selling Date</span>
+                                <strong
+                                    className={
+                                        salesTrendPercent >= 0
+                                            ? styles.trendUp
+                                            : styles.trendDown
+                                    }
+                                >
+                                    <i
+                                        className={`fa-solid ${
+                                            salesTrendPercent >= 0
+                                                ? "fa-arrow-trend-up"
+                                                : "fa-arrow-trend-down"
+                                        }`}
+                                    ></i>{" "}
+                                    {salesTrendPercent >= 0 ? "+" : ""}
+                                    {salesTrendPercent.toFixed(1)}%
+                                </strong>
+                            </div>
+                        </div>
+                        <div className={styles.salesChartViewport}>
+                            <svg
+                                className={styles.salesChart}
+                                viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+                                role="img"
+                                aria-label="Sales trend by selling date"
+                            >
+                                <title>
+                                    Sales trend analysis on selling dates only
+                                </title>
+                                <defs>
+                                    <linearGradient
+                                        id="sales-area-gradient"
+                                        x1="0"
+                                        x2="0"
+                                        y1="0"
+                                        y2="1"
+                                    >
+                                        <stop
+                                            offset="0%"
+                                            stopColor="var(--brand-primary)"
+                                            stopOpacity="0.35"
+                                        />
+                                        <stop
+                                            offset="100%"
+                                            stopColor="var(--brand-primary)"
+                                            stopOpacity="0.02"
+                                        />
+                                    </linearGradient>
+                                </defs>
+                                {[0, 1, 2, 3].map((line) => {
+                                    const y =
+                                        chartPadding.top +
+                                        (line / 3) * plotHeight;
+                                    return (
+                                        <line
+                                            key={line}
+                                            x1={chartPadding.left}
+                                            x2={chartWidth - chartPadding.right}
+                                            y1={y}
+                                            y2={y}
+                                            className={styles.chartGridLine}
+                                        />
+                                    );
+                                })}
+                                {areaPath && (
+                                    <path
+                                        d={areaPath}
+                                        className={styles.salesArea}
+                                    />
+                                )}
+                                {trendlinePoints.length > 1 && (
+                                    <polyline
+                                        points={trendlinePoints
+                                            .map(
+                                                (point) =>
+                                                    `${point.x},${point.y}`,
+                                            )
+                                            .join(" ")}
+                                        className={styles.trendline}
+                                    />
+                                )}
+                                {chartPoints.length > 1 ? (
+                                    <polyline
+                                        points={chartPoints
+                                            .map(
+                                                (point) =>
+                                                    `${point.x},${point.y}`,
+                                            )
+                                            .join(" ")}
+                                        className={styles.salesLine}
+                                    />
+                                ) : (
+                                    <line
+                                        x1={chartPoints[0].x - 18}
+                                        x2={chartPoints[0].x + 18}
+                                        y1={chartPoints[0].y}
+                                        y2={chartPoints[0].y}
+                                        className={styles.salesLine}
+                                    />
+                                )}
+                                {chartPoints.map((point) => (
+                                    <g
+                                        key={point.date}
+                                        className={styles.salesMarker}
+                                        tabIndex={0}
+                                        role="button"
+                                        aria-pressed={
+                                            selectedSalesPoint?.date ===
+                                            point.date
+                                        }
+                                        aria-label={`${dateLabel(
+                                            point.date,
+                                            {
+                                                month: "long",
+                                                day: "numeric",
+                                                year: "numeric",
+                                            },
+                                        )}: ₱${point.sales.toLocaleString()}`}
+                                        onMouseEnter={() =>
+                                            setSelectedSalesDate(point.date)
+                                        }
+                                        onFocus={() =>
+                                            setSelectedSalesDate(point.date)
+                                        }
+                                        onKeyDown={(event) => {
+                                            if (
+                                                event.key === "Enter" ||
+                                                event.key === " "
+                                            ) {
+                                                event.preventDefault();
+                                                setSelectedSalesDate(
+                                                    point.date,
+                                                );
+                                            }
+                                        }}
+                                        onClick={() =>
+                                            setSelectedSalesDate(point.date)
+                                        }
+                                    >
+                                        <circle
+                                            cx={point.x}
+                                            cy={point.y}
+                                            r={
+                                                selectedSalesPoint?.date ===
+                                                point.date
+                                                    ? "7"
+                                                    : "5"
+                                            }
+                                            className={styles.salesPoint}
+                                        >
+                                            <title>
+                                                {point.date}: ₱
+                                                {point.sales.toLocaleString()}
+                                            </title>
+                                        </circle>
+                                        <text
+                                            x={point.x}
+                                            y={point.y - 12}
+                                            textAnchor="middle"
+                                            className={styles.salesValue}
+                                        >
+                                            ₱{point.sales.toLocaleString()}
+                                        </text>
+                                        <text
+                                            x={point.x}
+                                            y={chartHeight - 14}
+                                            textAnchor="middle"
+                                            className={styles.salesDate}
+                                        >
+                                            {dateLabel(point.date, {
+                                                month: "short",
+                                                day: "numeric",
+                                            })}
+                                        </text>
+                                    </g>
+                                ))}
+                            </svg>
+                        </div>
+                        <div className={styles.chartLegend}>
+                            <span>
+                                <i className={styles.legendSales}></i>Daily
+                                sales
+                            </span>
+                            <span>
+                                <i className={styles.legendTrend}></i>Trendline
+                            </span>
+                            <small>
+                                Mockup dates show recorded selling days only;
+                                closed dates are omitted.
+                            </small>
+                        </div>
+                    </>
+                ) : (
+                    <div className={styles.emptySalesChart}>
+                        No paid sales have been recorded.
+                    </div>
+                )}
+            </section>
+
             <div className={styles.panelCard}>
                 <div className="row g-2 mb-3">
                     <div className="col-12 col-md-4">
                         <input
                             type="text"
                             className="form-control form-control-sm"
-                            placeholder="Search Order ID, Transaction ID, or HitPay ref..."
+                            placeholder="Search Order ID, Transaction ID, or payment reference..."
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                         />
@@ -129,7 +464,7 @@ export default function EmployeeTransactions() {
                         >
                             <option value="All">All Payment Methods</option>
                             <option value="Cash">Cash</option>
-                            <option value="HitPay">HitPay</option>
+                            <option value="Online Payment">Online Payment</option>
                         </select>
                     </div>
                     <div className="col-6 col-md-2">
@@ -140,8 +475,8 @@ export default function EmployeeTransactions() {
                         >
                             <option value="All">All Statuses</option>
                             <option value="Paid">Paid</option>
-                            <option value="Pending">Pending</option>
-                            <option value="Failed">Failed</option>
+                            <option value="Pending">Pending Payment</option>
+                            <option value="Failed">Payment Failed</option>
                         </select>
                     </div>
                     <div className="col-12 col-md-3">
@@ -179,18 +514,24 @@ export default function EmployeeTransactions() {
                                     <td className="small text-muted">
                                         {txn.date} · {txn.time}
                                     </td>
-                                    <td>{txn.paymentMethod}</td>
+                                    <td>
+                                        {getPaymentMethodLabel(
+                                            txn.paymentMethod,
+                                        )}
+                                    </td>
                                     <td className="fw-bold">
                                         ₱{txn.amount.toLocaleString()}
                                     </td>
                                     <td className="small">
                                         {txn.paymentMethod === "Cash"
                                             ? `Change: ₱${txn.changeGiven}`
-                                            : txn.hitpayReference || "—"}
+                                            : txn.paymentReference || "—"}
                                     </td>
                                     <td>
                                         <span className="badge bg-success">
-                                            {txn.paymentStatus}
+                                            {getPaymentStatusLabel(
+                                                txn.paymentStatus,
+                                            )}
                                         </span>
                                     </td>
                                     <td className="small">
@@ -263,12 +604,14 @@ export default function EmployeeTransactions() {
                             </div>
                             <div>
                                 <strong>Payment Method:</strong>{" "}
-                                {selectedReceipt.paymentMethod}
+                                {getPaymentMethodLabel(
+                                    selectedReceipt.paymentMethod,
+                                )}
                             </div>
-                            {selectedReceipt.hitpayReference && (
+                            {selectedReceipt.paymentReference && (
                                 <div>
-                                    <strong>HitPay Ref:</strong>{" "}
-                                    {selectedReceipt.hitpayReference}
+                                    <strong>Payment Reference:</strong>{" "}
+                                    {selectedReceipt.paymentReference}
                                 </div>
                             )}
                         </div>
@@ -320,7 +663,7 @@ export default function EmployeeTransactions() {
                                 {selectedReceipt.smsStatus}
                             </div>
                             <div>
-                                <strong>Email Receipt (Brevo):</strong>{" "}
+                                <strong>Email Notification:</strong>{" "}
                                 {selectedReceipt.emailStatus}
                             </div>
                         </div>

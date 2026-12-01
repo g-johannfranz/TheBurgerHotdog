@@ -1,6 +1,11 @@
 import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useEmployeeData } from "../../context/EmployeeDataContext";
+import {
+    getPaymentMethodLabel,
+    getPaymentStatusLabel,
+} from "../../lib/paymentLabels";
+import { numericInputProps } from "../../lib/validation";
 import { ADD_ON_OPTIONS, MENU_CATEGORIES } from "../../lib/mockStoreData";
 import styles from "./EmployeeOrdering.module.css";
 
@@ -23,7 +28,7 @@ export default function EmployeeOrdering() {
         completeOrderPayment,
         updateOrderNotifications,
         advanceOrderStatus,
-        simulateIncomingOrder,
+        confirmOrderPayment,
         updatePreferences,
     } = useEmployeeData();
 
@@ -42,16 +47,17 @@ export default function EmployeeOrdering() {
 
     const [paymentMethod, setPaymentMethod] = useState("Cash");
     const [amountTendered, setAmountTendered] = useState("");
-    const [hitpayStatus, setHitpayStatus] = useState("Idle");
+    const [onlinePaymentStatus, setOnlinePaymentStatus] = useState("Idle");
     const [paymentError, setPaymentError] = useState("");
 
     const [completedOrder, setCompletedOrder] = useState(null);
     const [customerName, setCustomerName] = useState("");
     const [customerPhone, setCustomerPhone] = useState("");
-    const [sendSms, setSendSms] = useState(true);
     const [customerEmail, setCustomerEmail] = useState("");
     const [sendEmail, setSendEmail] = useState(true);
     const [alertFeedback, setAlertFeedback] = useState("");
+    const [incomingCashReceived, setIncomingCashReceived] = useState({});
+    const [incomingPaymentError, setIncomingPaymentError] = useState("");
 
     const [orderStatusFilter, setOrderStatusFilter] = useState("All");
 
@@ -68,8 +74,8 @@ export default function EmployeeOrdering() {
             const matchesSearch =
                 item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
                 item.description
-                    .toLowerCase()
-                    .includes(searchQuery.toLowerCase());
+                            .toLowerCase()
+                            .includes(searchQuery.toLowerCase());
             return matchesCategory && matchesSearch;
         });
     }, [menuWithAvailability, selectedCategory, searchQuery]);
@@ -181,6 +187,7 @@ export default function EmployeeOrdering() {
                 unitPrice: customUnitPrice,
                 quantity: safeQty,
                 notes: combinedNotes,
+                modifierCodes: selectedAddOns,
             },
         ]);
         setCustomizingItem(null);
@@ -213,7 +220,7 @@ export default function EmployeeOrdering() {
     const numericTendered = Number(amountTendered) || 0;
     const changeDue = Math.max(0, numericTendered - grandTotal);
 
-    const handleConfirmCashPayment = () => {
+    const handleConfirmCashPayment = async () => {
         if (numericTendered < grandTotal) {
             setPaymentError(
                 `Cash received must be at least ₱${grandTotal.toLocaleString()}.`,
@@ -221,72 +228,88 @@ export default function EmployeeOrdering() {
             return;
         }
         setPaymentError("");
-        const result = completeOrderPayment({
-            cartItems: cart,
-            diningMode,
-            paymentMethod: "Cash",
-            total: grandTotal,
-            amountTendered: numericTendered,
-            changeGiven: changeDue,
-        });
-        setCompletedOrder({
-            ...result.order,
-            amountTendered: numericTendered,
-            changeGiven: changeDue,
-        });
-        setStep(5);
+        try {
+            const result = await completeOrderPayment({
+                cartItems: cart,
+                diningMode,
+                paymentMethod: "Cash",
+                amountTendered: numericTendered,
+            });
+            setCompletedOrder(result.order);
+            setStep(5);
+        } catch (error) {
+            setPaymentError(error.message);
+        }
     };
 
-    const handleStartHitPay = () => {
+    const handleStartOnlinePayment = () => {
         setPaymentError("");
-        setHitpayStatus("Pending");
+        setOnlinePaymentStatus("Pending");
     };
 
-    const handleConfirmHitPayPaid = () => {
-        const refCode = `HP-${Math.floor(100000 + Math.random() * 900000)}-PH`;
-        setHitpayStatus("Paid");
-        const result = completeOrderPayment({
-            cartItems: cart,
-            diningMode,
-            paymentMethod: "HitPay",
-            total: grandTotal,
-            amountTendered: grandTotal,
-            changeGiven: 0,
-            hitpayReference: refCode,
-        });
-        setCompletedOrder({
-            ...result.order,
-            hitpayReference: refCode,
-        });
-        setStep(5);
+    const handleConfirmOnlinePayment = async () => {
+        setPaymentError("");
+        try {
+            const result = await completeOrderPayment({
+                cartItems: cart,
+                diningMode,
+                paymentMethod: "Online Payment",
+            });
+            await confirmOrderPayment(result.transaction.paymentId);
+            setOnlinePaymentStatus("Paid");
+            setCompletedOrder({
+                ...result.order,
+                paymentStatus: "Paid",
+                status: "Preparing",
+            });
+            setStep(5);
+        } catch (error) {
+            setPaymentError(error.message);
+        }
+    };
+
+    const handleConfirmIncomingPayment = async (order) => {
+        const cashReceived =
+            order.paymentMethod === "Cash"
+                ? Number(incomingCashReceived[order.id])
+                : undefined;
+        if (
+            order.paymentMethod === "Cash" &&
+            (!Number.isFinite(cashReceived) || cashReceived < order.total)
+        ) {
+            setIncomingPaymentError(
+                `Enter cash received of at least ₱${order.total.toLocaleString()} for ${order.id}.`,
+            );
+            return;
+        }
+        setIncomingPaymentError("");
+        try {
+            await confirmOrderPayment(order.paymentId, cashReceived);
+        } catch (error) {
+            setIncomingPaymentError(error.message);
+        }
     };
 
     const handleSendCustomerAlerts = (e) => {
         e.preventDefault();
         if (!completedOrder) return;
 
-        const smsStatus =
-            sendSms && customerPhone.trim() ? "Sent" : "Not Requested";
-        const emailStatus =
-            sendEmail && customerEmail.trim() ? "Sent" : "Not Requested";
-
         updateOrderNotifications(completedOrder.id, {
             customerName: customerName.trim() || "Walk-in Customer",
             customerPhone: customerPhone.trim(),
-            customerEmail: customerEmail.trim(),
-            smsStatus,
-            emailStatus,
+            customerEmail:
+                sendEmail && customerEmail.trim()
+                    ? customerEmail.trim()
+                    : "",
+        }).then(() => {
+            setAlertFeedback(
+                sendEmail && customerEmail.trim()
+                    ? "Customer details saved. Email delivery is not configured."
+                    : "Customer details saved. No email notification requested.",
+            );
+        }).catch((error) => {
+            setAlertFeedback(error.message);
         });
-
-        if (smsStatus === "Not Requested" && emailStatus === "Not Requested") {
-            setAlertFeedback(
-                "Saved customer name. No text or email alert was selected.",
-            );
-        } else {
-            setAlertFeedback(
-                `Receipt sent! Text Alert: ${smsStatus} · Email Receipt: ${emailStatus}`,
-            );
-        }
 
         if (preferences.autoReturnWelcome) {
             window.setTimeout(() => {
@@ -303,7 +326,7 @@ export default function EmployeeOrdering() {
         setSearchQuery("");
         setPaymentMethod("Cash");
         setAmountTendered("");
-        setHitpayStatus("Idle");
+        setOnlinePaymentStatus("Idle");
         setPaymentError("");
         setCompletedOrder(null);
         setCustomerName("");
@@ -919,22 +942,22 @@ export default function EmployeeOrdering() {
                                         role="button"
                                         tabIndex={0}
                                         className={`${styles.paymentMethodCard} ${
-                                            paymentMethod === "HitPay"
+                                            paymentMethod === "Online Payment"
                                                 ? styles.paymentMethodActive
                                                 : ""
                                         }`}
                                         onClick={() => {
-                                            setPaymentMethod("HitPay");
+                                            setPaymentMethod("Online Payment");
                                             setPaymentError("");
                                         }}
                                         onKeyDown={(e) =>
                                             e.key === "Enter" &&
-                                            setPaymentMethod("HitPay")
+                                            setPaymentMethod("Online Payment")
                                         }
                                     >
                                         <div className="fw-bold mb-1">
                                             <i className="fa-solid fa-qrcode me-2 text-primary"></i>
-                                            Online Payment (HitPay)
+                                            Online Payment
                                         </div>
                                         <small className="text-muted">
                                             Accept GCash, Maya, QRPh, or
@@ -966,10 +989,12 @@ export default function EmployeeOrdering() {
                                         type="number"
                                         className="form-control form-control-lg mb-2"
                                         value={amountTendered}
-                                        min={0}
+                                        min="0"
+                                        step="0.01"
                                         onChange={(e) =>
                                             setAmountTendered(e.target.value)
                                         }
+                                        {...numericInputProps()}
                                     />
 
                                     <div className="d-flex flex-wrap gap-2 mb-3">
@@ -1021,7 +1046,7 @@ export default function EmployeeOrdering() {
                                     <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                                         <div>
                                             <div className="fw-bold">
-                                                HitPay Checkout
+                                                Online Payment
                                             </div>
                                             <small className="text-muted">
                                                 Supports GCash, Maya, QRPh, Visa
@@ -1029,23 +1054,24 @@ export default function EmployeeOrdering() {
                                             </small>
                                         </div>
                                         <span className="badge bg-dark">
-                                            Status: {hitpayStatus}
+                                            Status:{" "}
+                                            {getPaymentStatusLabel(onlinePaymentStatus)}
                                         </span>
                                     </div>
 
-                                    {hitpayStatus === "Idle" && (
+                                    {onlinePaymentStatus === "Idle" && (
                                         <button
                                             type="button"
                                             className={`${styles.btnPrimary} w-100`}
-                                            onClick={handleStartHitPay}
+                                            onClick={handleStartOnlinePayment}
                                         >
                                             <i className="fa-solid fa-credit-card me-2"></i>
-                                            Pay with HitPay (₱
+                                            Continue to Online Payment (₱
                                             {grandTotal.toLocaleString()})
                                         </button>
                                     )}
 
-                                    {hitpayStatus === "Pending" && (
+                                    {onlinePaymentStatus === "Pending" && (
                                         <div className="text-center p-3 border rounded-3">
                                             <div className="mb-2 fw-semibold">
                                                 Waiting for customer online
@@ -1061,28 +1087,28 @@ export default function EmployeeOrdering() {
                                                     type="button"
                                                     className="btn btn-success fw-bold"
                                                     onClick={
-                                                        handleConfirmHitPayPaid
+                                                        handleConfirmOnlinePayment
                                                     }
                                                 >
                                                     <i className="fa-solid fa-check me-1"></i>
-                                                    Payment Received (Paid)
+                                                    Confirm Payment Received
                                                 </button>
                                                 <button
                                                     type="button"
                                                     className="btn btn-outline-danger"
                                                     onClick={() =>
-                                                        setHitpayStatus(
+                                                        setOnlinePaymentStatus(
                                                             "Failed",
                                                         )
                                                     }
                                                 >
-                                                    Simulate Failed
+                                                    Mark as Not Paid
                                                 </button>
                                             </div>
                                         </div>
                                     )}
 
-                                    {hitpayStatus === "Failed" && (
+                                    {onlinePaymentStatus === "Failed" && (
                                         <div className="alert alert-danger mb-0 d-flex justify-content-between align-items-center">
                                             <span>
                                                 Online payment was not
@@ -1091,9 +1117,9 @@ export default function EmployeeOrdering() {
                                             <button
                                                 type="button"
                                                 className="btn btn-sm btn-danger"
-                                                onClick={handleStartHitPay}
+                                                onClick={handleStartOnlinePayment}
                                             >
-                                                Retry HitPay
+                                                Retry Online Payment
                                             </button>
                                         </div>
                                     )}
@@ -1120,7 +1146,10 @@ export default function EmployeeOrdering() {
                                 <p className="small mb-0 opacity-90">
                                     Paid ₱
                                     {completedOrder.total.toLocaleString()} via{" "}
-                                    {completedOrder.paymentMethod}. Ingredients
+                                    {getPaymentMethodLabel(
+                                        completedOrder.paymentMethod,
+                                    )}
+                                    . Ingredients
                                     were automatically deducted from stock.
                                 </p>
                             </div>
@@ -1155,7 +1184,7 @@ export default function EmployeeOrdering() {
                                 <div className="row g-3 mb-3">
                                     <div className="col-12 col-md-6">
                                         <label className="form-label small fw-semibold">
-                                            Mobile Number (for Text Alert)
+                                            Mobile Number (optional)
                                         </label>
                                         <input
                                             type="tel"
@@ -1166,28 +1195,11 @@ export default function EmployeeOrdering() {
                                                 setCustomerPhone(e.target.value)
                                             }
                                         />
-                                        <div className="form-check">
-                                            <input
-                                                id="optSms"
-                                                type="checkbox"
-                                                className="form-check-input"
-                                                checked={sendSms}
-                                                onChange={(e) =>
-                                                    setSendSms(e.target.checked)
-                                                }
-                                            />
-                                            <label
-                                                htmlFor="optSms"
-                                                className="form-check-label small"
-                                            >
-                                                Send Text (SMS) order update
-                                            </label>
-                                        </div>
                                     </div>
 
                                     <div className="col-12 col-md-6">
                                         <label className="form-label small fw-semibold">
-                                            Email Address (for Email Receipt)
+                                            Email Address (optional)
                                         </label>
                                         <input
                                             type="email"
@@ -1214,7 +1226,7 @@ export default function EmployeeOrdering() {
                                                 htmlFor="optEmail"
                                                 className="form-check-label small"
                                             >
-                                                Send Email receipt (via Brevo)
+                                                Request an email when the order is ready
                                             </label>
                                         </div>
                                     </div>
@@ -1239,7 +1251,7 @@ export default function EmployeeOrdering() {
                                         className="btn btn-dark"
                                     >
                                         <i className="fa-solid fa-paper-plane me-2"></i>
-                                        Send Notification
+                                        Save Customer Details
                                     </button>
                                     <button
                                         type="button"
@@ -1292,13 +1304,6 @@ export default function EmployeeOrdering() {
                                         }`}
                                     ></i>
                                 </button>
-                                <button
-                                    type="button"
-                                    className="btn btn-sm btn-outline-dark"
-                                    onClick={simulateIncomingOrder}
-                                >
-                                    + Test Order
-                                </button>
                             </div>
                         </div>
 
@@ -1344,7 +1349,13 @@ export default function EmployeeOrdering() {
                                     <div className="small text-muted mb-2">
                                         {ord.timeReceived} &bull;{" "}
                                         {ord.diningMode} &bull;{" "}
-                                        {ord.paymentMethod} ({ord.paymentStatus}
+                                        {getPaymentMethodLabel(
+                                            ord.paymentMethod,
+                                        )}{" "}
+                                        (
+                                        {getPaymentStatusLabel(
+                                            ord.paymentStatus,
+                                        )}
                                         )
                                     </div>
 
@@ -1362,6 +1373,51 @@ export default function EmployeeOrdering() {
                                             </li>
                                         ))}
                                     </ul>
+
+                                    {ord.paymentStatus === "Pending Payment" && (
+                                        <div className="border-top pt-2 mb-2">
+                                            {ord.paymentMethod === "Cash" && (
+                                                <label className="form-label small fw-semibold">
+                                                    Cash received (₱)
+                                                    <input
+                                                        type="number"
+                                                        min={ord.total}
+                                                        step="0.01"
+                                                        className="form-control form-control-sm mt-1"
+                                                        value={
+                                                            incomingCashReceived[
+                                                                ord.id
+                                                            ] || ""
+                                                        }
+                                                        onChange={(event) =>
+                                                            setIncomingCashReceived(
+                                                                (current) => ({
+                                                                    ...current,
+                                                                    [ord.id]:
+                                                                        event
+                                                                            .target
+                                                                            .value,
+                                                                }),
+                                                            )
+                                                        }
+                                                        {...numericInputProps()}
+                                                    />
+                                                </label>
+                                            )}
+                                            <button
+                                                type="button"
+                                                className="btn btn-sm btn-success w-100"
+                                                disabled={!ord.paymentId}
+                                                onClick={() =>
+                                                    handleConfirmIncomingPayment(
+                                                        ord,
+                                                    )
+                                                }
+                                            >
+                                                Confirm Payment Received
+                                            </button>
+                                        </div>
+                                    )}
 
                                     <div className="d-flex justify-content-between align-items-center pt-2 border-top">
                                         <span className="fw-bold">
@@ -1403,6 +1459,11 @@ export default function EmployeeOrdering() {
                                     </div>
                                 </div>
                             ))}
+                            {incomingPaymentError && (
+                                <div className="alert alert-danger py-2 small">
+                                    {incomingPaymentError}
+                                </div>
+                            )}
                         </div>
                     </div>
                 </div>

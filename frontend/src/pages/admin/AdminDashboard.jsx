@@ -4,34 +4,33 @@ import {
     getStockBadgeStatus,
     useAdminData,
 } from "../../context/AdminDataContext";
-import {
-    SALES_ANALYTICS_BY_PERIOD,
-    TOP_SELLING_ITEMS,
-} from "../../lib/mockAdminData";
+import { getPaymentMethodLabel } from "../../lib/paymentLabels";
 import styles from "./AdminDashboard.module.css";
 
 export default function AdminDashboard() {
-    const { orders, activeOrdersCount, ingredients, menuWithStock } =
-        useAdminData();
+    const {
+        orders,
+        todayOrders,
+        todayTransactions,
+        activeOrdersCount,
+        ingredients,
+        menuWithStock,
+        dailyProducts,
+        salesAnalyticsByPeriod,
+    } = useAdminData();
 
     const [period, setPeriod] = useState("Today");
     const [selectedBarIndex, setSelectedBarIndex] = useState(4);
     const [topCategoryFilter, setTopCategoryFilter] = useState("All");
 
-    const todaySales = useMemo(() => {
-        return orders
-            .filter(
-                (o) => o.date === "2026-11-29" && o.paymentStatus === "Paid",
-            )
-            .reduce((sum, o) => sum + o.total, 0);
-    }, [orders]);
+    const todaySales = useMemo(
+        () => todayTransactions.reduce((sum, txn) => sum + txn.amount, 0),
+        [todayTransactions],
+    );
 
     const paidOrdersToday = useMemo(
-        () =>
-            orders.filter(
-                (o) => o.date === "2026-11-29" && o.paymentStatus === "Paid",
-            ).length,
-        [orders],
+        () => new Set(todayTransactions.map((txn) => txn.orderId)).size,
+        [todayTransactions],
     );
 
     const outOfStockCount = useMemo(() => {
@@ -49,7 +48,10 @@ export default function AdminDashboard() {
         });
     }, [ingredients]);
 
-    const chartSeries = SALES_ANALYTICS_BY_PERIOD[period] || [];
+    const chartSeries = useMemo(
+        () => salesAnalyticsByPeriod[period] || [],
+        [period, salesAnalyticsByPeriod],
+    );
     const maxSalesValue = useMemo(
         () => Math.max(1, ...chartSeries.map((d) => d.sales)),
         [chartSeries],
@@ -59,11 +61,11 @@ export default function AdminDashboard() {
         chartSeries[0];
 
     const filteredTopItems = useMemo(() => {
-        if (topCategoryFilter === "All") return TOP_SELLING_ITEMS;
-        return TOP_SELLING_ITEMS.filter(
+        if (topCategoryFilter === "All") return dailyProducts;
+        return dailyProducts.filter(
             (item) => item.category === topCategoryFilter,
         );
-    }, [topCategoryFilter]);
+    }, [dailyProducts, topCategoryFilter]);
 
     const maxSoldCount = useMemo(
         () => Math.max(1, ...filteredTopItems.map((i) => i.sold)),
@@ -117,7 +119,7 @@ export default function AdminDashboard() {
                             {activeOrdersCount} Active
                         </div>
                         <small className="text-muted">
-                            {orders.length} total orders recorded today
+                            {todayOrders.length} total orders recorded today
                         </small>
                     </div>
                 </div>
@@ -220,7 +222,7 @@ export default function AdminDashboard() {
                             </div>
 
                             <div className={styles.periodToggle}>
-                                {["Today", "This Week", "This Month"].map(
+                                {["Today", "This Week", "                                This Month"].map(
                                     (tab) => (
                                         <button
                                             key={tab}
@@ -293,6 +295,11 @@ export default function AdminDashboard() {
                                     </div>
                                 );
                             })}
+                            {chartSeries.length === 0 && (
+                                <p className="text-muted small mb-0">
+                                    No paid sales recorded for this period.
+                                </p>
+                            )}
                         </div>
                     </div>
                 </div>
@@ -322,6 +329,9 @@ export default function AdminDashboard() {
                                 <option value="Combos">Combos</option>
                                 <option value="Sides">Sides</option>
                                 <option value="Drinks">Drinks</option>
+                                <option value="Drinks and Add-Ons">
+                                    Drinks and Add-Ons
+                                </option>
                             </select>
                         </div>
 
@@ -355,6 +365,11 @@ export default function AdminDashboard() {
                                     </div>
                                 );
                             })}
+                            {filteredTopItems.length === 0 && (
+                                <p className="text-muted small mb-0">
+                                    No product sales recorded today.
+                                </p>
+                            )}
                         </div>
                     </div>
                 </div>
@@ -410,7 +425,10 @@ export default function AdminDashboard() {
                                             </td>
                                             <td className="small">
                                                 ₱{ord.total} (
-                                                {ord.paymentMethod})
+                                                {getPaymentMethodLabel(
+                                                    ord.paymentMethod,
+                                                )}
+                                                )
                                             </td>
                                             <td>
                                                 <span

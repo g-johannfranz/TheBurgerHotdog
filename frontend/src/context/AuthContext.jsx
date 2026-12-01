@@ -1,90 +1,128 @@
-import { createContext, useContext, useState } from "react";
-
-const STORAGE_KEY = "tbh_frontend_session";
-
-const DEMO_USERS = {
-  employee: {
-    id: "EMP-101",
-    email: "employee@theburgerhotdog.com",
-    password: "password123",
-    full_name: "Alex Rivera",
-    role: "employee",
-    station: "Counter 1",
-  },
-  admin: {
-    id: "ADM-001",
-    email: "admin@theburgerhotdog.com",
-    password: "admin123",
-    full_name: "Jordan Santos",
-    role: "admin",
-    station: "Main Branch",
-  },
-};
+/* eslint-disable react-refresh/only-export-components */
+import { createContext, useContext, useEffect, useState } from "react";
+import {
+    apiRequest,
+    persistAuthSession,
+    readAuthSession,
+    removeAuthSession,
+} from "../lib/api";
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [session, setSession] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+    const [session, setSession] = useState(() => readAuthSession());
+    const [loading, setLoading] = useState(Boolean(readAuthSession()));
 
-  const validateCredentials = (role, identifier, password) => {
-    const account = DEMO_USERS[role];
-    const cleanInput = String(identifier || "").trim().toLowerCase();
+    useEffect(() => {
+        const handleSessionUpdate = (event) => setSession(event.detail);
+        window.addEventListener("tbh-auth-session", handleSessionUpdate);
 
-    if (!account) {
-      return { error: "Please choose Employee or Admin first." };
-    }
+        const saved = readAuthSession();
+        if (!saved?.accessToken) {
+            return () =>
+                window.removeEventListener(
+                    "tbh-auth-session",
+                    handleSessionUpdate,
+                );
+        }
 
-    const validUser =
-      cleanInput === account.email.toLowerCase() ||
-      cleanInput === account.id.toLowerCase();
+        let cancelled = false;
+        const verifySession = async () => {
+            try {
+                const result = await apiRequest("/auth/me", {
+                    token: saved.accessToken,
+                    retry: false,
+                });
+                if (!cancelled) {
+                    const nextSession = { ...saved, profile: result.profile };
+                    persistAuthSession(nextSession);
+                    setSession(nextSession);
+                }
+            } catch {
+                try {
+                    const result = await apiRequest("/auth/refresh", {
+                        method: "POST",
+                        body: { refreshToken: saved.refreshToken },
+                        retry: false,
+                    });
+                    if (!cancelled) {
+                        const nextSession = {
+                            accessToken: result.accessToken,
+                            refreshToken: result.refreshToken,
+                            expiresAt: result.expiresAt,
+                            profile: result.profile,
+                        };
+                        persistAuthSession(nextSession);
+                        setSession(nextSession);
+                    }
+                } catch (error) {
+                    console.error("Could not restore the sign-in session:", error.message);
+                    if (!cancelled) {
+                        removeAuthSession();
+                        setSession(null);
+                    }
+                }
+            } finally {
+                if (!cancelled) setLoading(false);
+            }
+        };
+        verifySession();
 
-    if (!validUser || password !== account.password) {
-      return { error: "Wrong ID, email, or password. Please try again." };
-    }
+        return () => {
+            cancelled = true;
+            window.removeEventListener(
+                "tbh-auth-session",
+                handleSessionUpdate,
+            );
+        };
+    }, []);
 
-    const { password: _ignored, ...safeProfile } = account;
-    return { profile: safeProfile };
-  };
-
-  const signIn = async (role, identifier, password) => {
-    const result = validateCredentials(role, identifier, password);
-    if (result.error) return result;
-
-    const nextSession = {
-      signedInAt: new Date().toISOString(),
-      profile: result.profile,
+    const signIn = async (role, identifier, password) => {
+        const result = await apiRequest("/auth/login", {
+            method: "POST",
+            body: { role, identifier, password },
+            retry: false,
+        });
+        const nextSession = {
+            accessToken: result.accessToken,
+            refreshToken: result.refreshToken,
+            expiresAt: result.expiresAt,
+            profile: result.profile,
+        };
+        persistAuthSession(nextSession);
+        setSession(nextSession);
+        return { profile: result.profile };
     };
-    setSession(nextSession);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSession));
-    return { profile: result.profile };
-  };
 
-  const signOut = async () => {
-    setSession(null);
-    localStorage.removeItem(STORAGE_KEY);
-  };
+    const signOut = async () => {
+        const accessToken = session?.accessToken;
+        try {
+            if (accessToken) {
+                await apiRequest("/auth/logout", {
+                    method: "POST",
+                    token: accessToken,
+                    retry: false,
+                });
+            }
+        } finally {
+            removeAuthSession();
+            setSession(null);
+        }
+    };
 
-  return (
-    <AuthContext.Provider
-      value={{
-        session,
-        profile: session?.profile || null,
-        loading: false,
-        validateCredentials,
-        signIn,
-        signOut,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
-  );
+    return (
+        <AuthContext.Provider
+            value={{
+                session,
+                profile: session?.profile || null,
+                loading,
+                signIn,
+                signOut,
+            }}
+        >
+            {children}
+        </AuthContext.Provider>
+    );
 }
 
 export function useAuth() {

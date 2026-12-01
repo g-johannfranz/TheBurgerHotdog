@@ -5,7 +5,15 @@ export default function ProtectedRoute({ roles = [] }) {
     const { session, profile, loading } = useAuth();
     const location = useLocation();
 
-    if (loading) return null;
+    if (loading) {
+        return (
+            <div className="d-flex min-vh-100 align-items-center justify-content-center">
+                <span className="spinner-border text-dark" role="status">
+                    <span className="visually-hidden">Checking sign-in...</span>
+                </span>
+            </div>
+        );
+    }
 
     if (!session || !profile) {
         return <Navigate to="/login" state={{ from: location }} replace />;
@@ -15,7 +23,7 @@ export default function ProtectedRoute({ roles = [] }) {
         const fallback =
             profile.role === "admin"
                 ? "/admin/dashboard"
-                : "/employee/ordering";
+                : "/employee/dashboard";
         return <Navigate to={fallback} replace />;
     }
 

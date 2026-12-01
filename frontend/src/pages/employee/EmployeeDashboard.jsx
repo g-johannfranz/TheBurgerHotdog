@@ -4,14 +4,37 @@ import {
     getIngredientStatus,
     useEmployeeData,
 } from "../../context/EmployeeDataContext";
+import { businessDate } from "../../lib/storeData";
+import { getPaymentMethodLabel } from "../../lib/paymentLabels";
 import styles from "./EmployeeDashboard.module.css";
 
 export default function EmployeeDashboard() {
-    const { orders, activeOrdersCount, ingredients } = useEmployeeData();
+    const {
+        orders,
+        activeOrdersCount,
+        ingredients,
+        dailyProducts,
+    } = useEmployeeData();
     const [selectedOrderId, setSelectedOrderId] = useState(null);
 
+    const orderedProducts = useMemo(
+        () => ({
+            date: businessDate(),
+            items: dailyProducts.map((item) => ({
+                name: item.name,
+                quantity: item.quantity,
+            })),
+        }),
+        [dailyProducts],
+    );
+
     const activeOrders = useMemo(
-        () => orders.filter((order) => order.status !== "Completed"),
+        () =>
+            orders.filter(
+                (order) =>
+                    order.status !== "Completed" &&
+                    order.status !== "Cancelled",
+            ),
         [orders],
     );
     const selectedOrder =
@@ -22,6 +45,17 @@ export default function EmployeeDashboard() {
     const stockAlertsCount = ingredients.filter(
         (item) => getIngredientStatus(item) !== "In Stock",
     ).length;
+    const maxProductQuantity = Math.max(
+        1,
+        ...orderedProducts.items.map((item) => item.quantity),
+    );
+    const sellingDateLabel = orderedProducts.date
+        ? new Intl.DateTimeFormat("en-PH", {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+          }).format(new Date(`${orderedProducts.date}T00:00:00`))
+        : "";
 
     const getStatusClass = (status) => {
         if (status === "Preparing") return styles.statusPreparing;
@@ -39,7 +73,7 @@ export default function EmployeeDashboard() {
                     </p>
                 </div>
                 <Link
-                    to="/employee/ordering"
+                    to="/kiosk"
                     className={`${styles.primaryAction} text-decoration-none`}
                 >
                     <i className="fa-solid fa-cash-register me-2"></i>
@@ -91,13 +125,24 @@ export default function EmployeeDashboard() {
                         </div>
                         <div className={styles.actionGrid}>
                             <Link
-                                to="/employee/ordering"
+                                to="/kiosk"
                                 className={styles.actionCard}
                             >
                                 <i className="fa-solid fa-cash-register"></i>
                                 <span>
                                     <strong>Customer Ordering</strong>
-                                    <small>Start a walk-in order or payment</small>
+                                    <small>Place an order at the customer kiosk</small>
+                                </span>
+                                <i className="fa-solid fa-arrow-right"></i>
+                            </Link>
+                            <Link
+                                to="/employee/ordering"
+                                className={styles.actionCard}
+                            >
+                                <i className="fa-solid fa-money-bill-transfer"></i>
+                                <span>
+                                    <strong>Employee POS</strong>
+                                    <small>Take and manage counter orders</small>
                                 </span>
                                 <i className="fa-solid fa-arrow-right"></i>
                             </Link>
@@ -126,14 +171,76 @@ export default function EmployeeDashboard() {
                         </div>
                     </section>
 
+                    <section className={styles.productChart}>
+                        <div className={styles.sectionHeader}>
+                            <div>
+                                <h2 className={styles.sectionTitle}>
+                                    Ordered Products of the Day
+                                </h2>
+                                <p className="text-muted small mb-0">
+                                    {sellingDateLabel
+                                        ? `Quantities ordered on ${sellingDateLabel}`
+                                        : "Product quantities will appear when orders are recorded."}
+                                </p>
+                            </div>
+                            {orderedProducts.items.length > 0 && (
+                                <span className={styles.queueCount}>
+                                    {orderedProducts.items.reduce(
+                                        (sum, item) => sum + item.quantity,
+                                        0,
+                                    )}{" "}
+                                    items
+                                </span>
+                            )}
+                        </div>
+                        {orderedProducts.items.length > 0 ? (
+                            <div
+                                className={styles.productBars}
+                                role="img"
+                                aria-label={`Ordered product quantities for ${sellingDateLabel}`}
+                            >
+                                {orderedProducts.items.map((item) => (
+                                    <div
+                                        className={styles.productBarColumn}
+                                        key={item.name}
+                                        title={`${item.name}: ${item.quantity} ordered`}
+                                    >
+                                        <strong>{item.quantity}</strong>
+                                        <div className={styles.productBarTrack}>
+                                            <span
+                                                className={styles.productBarFill}
+                                                style={{
+                                                    height: `${Math.max(
+                                                        12,
+                                                        (item.quantity /
+                                                            maxProductQuantity) *
+                                                            100,
+                                                    )}%`,
+                                                }}
+                                            ></span>
+                                        </div>
+                                        <span className={styles.productBarLabel}>
+                                            {item.name}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        ) : (
+                            <div className={styles.emptyQueue}>
+                                No orders have been recorded yet.
+                            </div>
+                        )}
+                    </section>
+
                     <section className={styles.orderQueue}>
                         <div className={styles.sectionHeader}>
                             <div>
                                 <h2 className={styles.sectionTitle}>
-                                    Active Order Queue
+                                    Incoming Orders
                                 </h2>
                                 <p className="text-muted small mb-0">
-                                    Select an order to preview its details.
+                                    Select an incoming order to preview its
+                                    details.
                                 </p>
                             </div>
                             <span className={styles.queueCount}>
@@ -225,7 +332,9 @@ export default function EmployeeDashboard() {
                                 <strong>{selectedOrder.customerName}</strong>
                                 <small>
                                     {selectedOrder.diningMode} ·{" "}
-                                    {selectedOrder.paymentMethod}
+                                    {getPaymentMethodLabel(
+                                        selectedOrder.paymentMethod,
+                                    )}
                                 </small>
                             </div>
 
@@ -265,7 +374,7 @@ export default function EmployeeDashboard() {
                                 to="/employee/ordering"
                                 className={styles.previewLink}
                             >
-                                Open Customer Ordering
+                                Open Employee POS
                                 <i className="fa-solid fa-arrow-right"></i>
                             </Link>
                         </>

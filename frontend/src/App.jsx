@@ -18,6 +18,7 @@ import AdminLayout from "./components/admin/AdminLayout";
 import LoginPortal from "./pages/LoginPortal";
 
 import EmployeeOrdering from "./pages/employee/EmployeeOrdering";
+import CustomerKiosk from "./pages/employee/CustomerKiosk";
 import EmployeeDashboard from "./pages/employee/EmployeeDashboard";
 import EmployeeInventory from "./pages/employee/EmployeeInventory";
 import EmployeeTransactions from "./pages/employee/EmployeeTransactions";
@@ -28,6 +29,7 @@ import AdminOrders from "./pages/admin/AdminOrders";
 import AdminInventory from "./pages/admin/AdminInventory";
 import AdminManageUsers from "./pages/admin/AdminManageUsers";
 import AdminSettingsMaintenance from "./pages/admin/AdminSettingsMaintenance";
+import AdminAuditLogs from "./pages/admin/AdminAuditLogs";
 
 class RouteErrorBoundary extends React.Component {
     state = { hasError: false };
@@ -71,14 +73,20 @@ function Shell({ children }) {
 function EmployeeShell() {
     return (
         <Shell>
-            <EmployeeDataProvider>
-                <EmployeeLayout>
-                    <RouteErrorBoundary>
-                        <Outlet />
-                    </RouteErrorBoundary>
-                </EmployeeLayout>
-            </EmployeeDataProvider>
+            <EmployeeLayout>
+                <RouteErrorBoundary>
+                    <Outlet />
+                </RouteErrorBoundary>
+            </EmployeeLayout>
         </Shell>
+    );
+}
+
+function EmployeeDataShell() {
+    return (
+        <EmployeeDataProvider>
+            <Outlet />
+        </EmployeeDataProvider>
     );
 }
 
@@ -107,37 +115,48 @@ export default function App() {
                     />
                     <Route path="/login" element={<LoginPortal />} />
 
-                    <Route element={<ProtectedRoute roles={["employee"]} />}>
-                        <Route element={<EmployeeShell />}>
-                            <Route
-                                path="/employee"
-                                element={
-                                    <Navigate
-                                        to="/employee/dashboard"
-                                        replace
-                                    />
-                                }
-                            />
-                            <Route
-                                path="/employee/dashboard"
-                                element={<EmployeeDashboard />}
-                            />
-                            <Route
-                                path="/employee/ordering"
-                                element={<EmployeeOrdering />}
-                            />
-                            <Route
-                                path="/employee/inventory"
-                                element={<EmployeeInventory />}
-                            />
-                            <Route
-                                path="/employee/transactions"
-                                element={<EmployeeTransactions />}
-                            />
-                            <Route
-                                path="/employee/settings-profile"
-                                element={<EmployeeSettingsProfile />}
-                            />
+                    <Route element={<EmployeeDataShell />}>
+                        <Route
+                            path="/kiosk"
+                            element={
+                                <Shell>
+                                    <CustomerKiosk />
+                                </Shell>
+                            }
+                        />
+
+                        <Route element={<ProtectedRoute roles={["employee"]} />}>
+                            <Route element={<EmployeeShell />}>
+                                <Route
+                                    path="/employee"
+                                    element={
+                                        <Navigate
+                                            to="/employee/dashboard"
+                                            replace
+                                        />
+                                    }
+                                />
+                                <Route
+                                    path="/employee/dashboard"
+                                    element={<EmployeeDashboard />}
+                                />
+                                <Route
+                                    path="/employee/ordering"
+                                    element={<EmployeeOrdering />}
+                                />
+                                <Route
+                                    path="/employee/inventory"
+                                    element={<EmployeeInventory />}
+                                />
+                                <Route
+                                    path="/employee/transactions"
+                                    element={<EmployeeTransactions />}
+                                />
+                                <Route
+                                    path="/employee/settings-profile"
+                                    element={<EmployeeSettingsProfile />}
+                                />
+                            </Route>
                         </Route>
                     </Route>
 
@@ -162,6 +181,10 @@ export default function App() {
                             <Route
                                 path="/admin/settings-maintenance"
                                 element={<AdminSettingsMaintenance />}
+                            />
+                            <Route
+                                path="/admin/audit-logs"
+                                element={<AdminAuditLogs />}
                             />
                         </Route>
                     </Route>
