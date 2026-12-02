@@ -79,6 +79,9 @@ export function mapOrder(row) {
         recordId: row.id,
         paymentId: payment.id || null,
         paymentReference: payment.payment_reference || "",
+        checkoutUrl: payment.checkout_url || "",
+        qrCodePayload:
+            payment.qr_code_payload || payment.checkout_url || "",
         timeReceived: displayTime(createdAt),
         date: businessDate(new Date(createdAt)),
         diningMode: row.dining_mode === "dine_in" ? "Dine-In" : "Take-Out",

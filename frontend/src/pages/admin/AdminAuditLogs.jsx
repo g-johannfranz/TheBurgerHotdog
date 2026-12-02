@@ -1,6 +1,29 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiRequest } from "../../lib/api";
 import { displayDateTime } from "../../lib/storeData";
+import styles from "./AdminAuditLogs.module.css";
+
+const severityDetails = {
+    critical: {
+        label: "Major",
+        badgeClass: "bg-danger",
+        rowClass: styles.auditRowCritical,
+    },
+    warning: {
+        label: "Important",
+        badgeClass: "bg-warning text-dark",
+        rowClass: styles.auditRowWarning,
+    },
+    info: {
+        label: "Routine",
+        badgeClass: "bg-info text-dark",
+        rowClass: styles.auditRowInfo,
+    },
+};
+
+function severityFor(log) {
+    return severityDetails[log.severity] || severityDetails.info;
+}
 
 export default function AdminAuditLogs() {
     const [logs, setLogs] = useState([]);
@@ -34,6 +57,7 @@ export default function AdminAuditLogs() {
             log.action_type,
             log.target_type,
             log.summary,
+            log.severity,
             log.profiles?.full_name,
             log.profiles?.email,
         ]
@@ -47,7 +71,7 @@ export default function AdminAuditLogs() {
                 <div>
                     <h1 className="h3 fw-bold mb-1">AUDIT LOGS</h1>
                     <p className="text-muted small mb-0">
-                        Review administrative and operational changes.
+                        Review administrative, security, and operational changes.
                     </p>
                 </div>
                 <button
@@ -86,6 +110,18 @@ export default function AdminAuditLogs() {
                         Showing {filteredLogs.length} of {logs.length} recent records
                     </div>
                 </div>
+                <div className="d-flex flex-wrap gap-3 small text-muted mb-3">
+                    <span>Change level:</span>
+                    {Object.entries(severityDetails).map(([key, severity]) => (
+                        <span className={styles.severityLegend} key={key}>
+                            <span
+                                className={`badge ${styles.severityBadge} ${severity.badgeClass}`}
+                            >
+                                {severity.label}
+                            </span>
+                        </span>
+                    ))}
+                </div>
 
                 <div className="table-responsive">
                     <table className="table table-hover align-middle mb-0">
@@ -94,13 +130,16 @@ export default function AdminAuditLogs() {
                                 <th>Date &amp; Time</th>
                                 <th>Actor</th>
                                 <th>Action</th>
+                                <th>Change Level</th>
                                 <th>Target</th>
                                 <th>Details</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {filteredLogs.map((log) => (
-                                <tr key={log.id}>
+                            {filteredLogs.map((log) => {
+                                const severity = severityFor(log);
+                                return (
+                                <tr key={log.id} className={severity.rowClass}>
                                     <td className="small text-muted text-nowrap">
                                         {displayDateTime(log.created_at)}
                                     </td>
@@ -123,9 +162,19 @@ export default function AdminAuditLogs() {
                                             {log.summary}
                                         </div>
                                     </td>
+                                    <td>
+                                        <span
+                                            className={`badge ${styles.severityBadge} ${severity.badgeClass}`}
+                                        >
+                                            {severity.label}
+                                        </span>
+                                    </td>
                                     <td className="small">
                                         <span className="text-capitalize">
-                                            {log.target_type.replaceAll("_", " ")}
+                                            {(log.target_type || "System").replaceAll(
+                                                "_",
+                                                " ",
+                                            )}
                                         </span>
                                         {log.target_id && (
                                             <div
@@ -141,9 +190,14 @@ export default function AdminAuditLogs() {
                                             <summary className="small text-primary">
                                                 View details
                                             </summary>
-                                            <pre className="small bg-light rounded p-2 mt-2 mb-0">
+                                            <pre
+                                                className={`small bg-light rounded p-2 mt-2 mb-0 ${styles.details}`}
+                                            >
                                                 {JSON.stringify(
-                                                    log.metadata || {},
+                                                    {
+                                                        ...(log.metadata || {}),
+                                                        source: log.source || "action",
+                                                    },
                                                     null,
                                                     2,
                                                 )}
@@ -151,11 +205,12 @@ export default function AdminAuditLogs() {
                                         </details>
                                     </td>
                                 </tr>
-                            ))}
+                                );
+                            })}
                             {!loading && filteredLogs.length === 0 && (
                                 <tr>
                                     <td
-                                        colSpan="5"
+                                        colSpan="6"
                                         className="text-center text-muted py-4"
                                     >
                                         No audit records match your search.

@@ -11,7 +11,7 @@ IoT Hardware: Barcode / QR Code Scanner (connected to the web browser)
 
 1. POS - Kiosk-Style Ordering System (Jollibee, KFC, McDo style flow handled at the counter / employee ordering station)
 2. Inventory Management System with Barcode / QR Scanner and Automated Recipe Composition
-3. Facial & ID Verification (Admin Web Access only)
+3. Facial Verification (required for Admins; required for Employees once an Admin enrolls their face)
 4. Authentication (Admin & Employees)
 5. Order Management System (Live incoming orders and status tracking)
 
@@ -69,14 +69,6 @@ Scan-to-Log Form: Auto-populated Scanned Code / QR field, Product Name field (au
 Current Inventory and Ingredient Status List: Searchable and filterable table of ingredients and products displaying product name, code/SKU, current quantity and unit, expiration date, and status badges (In Stock, Low Stock, Out of Stock, Expiring Soon).
 Recent Scans Log: Table of items logged during the current shift/session showing timestamp, product name, quantity, expiration date, and save status.
 
-# Transactions (/employee/transactions)
-
-Purpose: View daily shift payment transactions and verify completed Cash and HitPay API payments and customer notifications.
-Page Contents:
-Filter Bar: Search by Order ID or transaction reference, filter by payment method (All, Cash, HitPay), filter by payment status (Paid, Pending, Failed), and date/shift filter.
-Transactions Table: Transaction ID, Order ID, date and time, payment method, amount, change given (for cash) or HitPay reference (for online), payment status, SMS and Brevo email notification status, and View Receipt / Details modal or drawer.
-Shift Totals Summary: Count of completed transactions, Cash total, HitPay total, and combined shift total.
-
 # Settings & Profile (/employee/settings-profile)
 
 Purpose: View employee profile information, check station hardware and integration status, and manage session preferences.
@@ -100,8 +92,8 @@ Inventory and Expiration Alerts Panel: Lists out-of-stock items, low-stock ingre
 
 Purpose: Manage Employee accounts, review Admin profiles, and maintain Facial & ID Verification records and security logs.
 Page Contents:
-Employee Accounts Table and Form: Create new employee account, edit employee details, activate or deactivate accounts, reset passwords, and view last login timestamps.
-Admin Facial & ID Verification Management: View enrolled Admin verification profiles, update/re-capture reference ID or facial verification profile, and inspect verification login audit logs (timestamp, admin account, ID/face verification result, IP/device info).
+Employee Accounts: Search and filter Employee accounts, create or edit employee details, activate or deactivate access, reset passwords, and view last login timestamps. Deleting an account requires a dedicated confirmation dialog and exact name entry so it cannot be triggered by a single click.
+Face Verification and Activity: Enroll or reset staff Face ID, manage Admin Face ID, and inspect recent face and sign-in audit activity. Historical activity is retained when an Employee account is deleted.
 
 # Settings & Maintenance (/admin/settings-maintenance)
 
@@ -117,7 +109,22 @@ System Maintenance and Hardware Settings: Barcode/QR scanner test and configurat
 Purpose: Dedicated full order administration view for Admins to search historical and active orders, inspect full item and customer notification details, and manage order statuses or cancellations/refund reviews.
 Page Contents: Search and filter by status, payment method, or date; full order breakdown table; customer SMS/email contact and delivery status; and order status/cancellation controls.
 
+# Transactions (/admin/transactions)
+
+Purpose: Admin-only payment ledger. Review Cash and online payments, verify completed payments, and see daily sales totals. Employees cannot access this page or the `/api/transactions` and `/api/reports/sales-trend` endpoints.
+Page Contents:
+Filter Bar: Search by Order ID or transaction reference, filter by payment method (All, Cash, Online Payment), filter by payment status (Paid, Pending, Failed, Refunded), and date filter.
+Transactions Table: Transaction ID, Order ID, date and time, payment method, amount, change given (for cash) or payment reference (for online), payment status, and a receipt/details view.
+Totals Summary: Count of completed transactions, Cash total, Online total, and combined total, plus a daily sales trend chart.
+
 # Inventory & Recipe Composition Management (/admin/inventory)
 
 Purpose: Dedicated full inventory control view for Admins to adjust stock quantities manually, audit expiration dates across all batches, and manage ingredient thresholds alongside the scan page.
-Page Contents: Full stock ledger with manual stock adjustment (with reason notes), expiration date tracking, low-stock threshold settings, and direct link to barcode/QR scanning and recipe composition.
+Page Contents:
+- Add Inventory Item modal: create a product manually or focus the item-code field and scan a barcode/QR code first.
+- Add Stock modal: find an existing parent product by search or scan its code, then enter quantity, expiration date, and receiving note. A QR value in `SKU|YYYY-MM-DD|QUANTITY` form fills the expiration date and quantity automatically.
+- One parent product is shown in the ledger. Its deliveries with different expiration dates appear as expandable child batches, while total stock is aggregated on the parent.
+- Active/Archived tabs show products by availability. Archived products can be restored.
+- Permanent deletion is available from the Archived tab only when the product has no stock batches, recipe use, modifier use, or movement history; otherwise keep it archived.
+- Product details and low-stock alerts are editable without changing an existing batch expiration date. Each stock delivery creates a new batch.
+- Direct link to barcode/QR scan entry and recipe composition.

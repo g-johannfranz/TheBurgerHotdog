@@ -1,13 +1,13 @@
 import { useMemo, useState } from "react";
-import { useEmployeeData } from "../../context/EmployeeDataContext";
+import { useAdminData } from "../../context/AdminDataContext";
 import {
     getPaymentMethodLabel,
     getPaymentStatusLabel,
 } from "../../lib/paymentLabels";
-import styles from "./EmployeeTransactions.module.css";
+import styles from "./AdminTransactions.module.css";
 
-export default function EmployeeTransactions() {
-    const { transactions, salesTrend } = useEmployeeData();
+export default function AdminTransactions() {
+    const { transactions, salesTrend } = useAdminData();
 
     const [searchQuery, setSearchQuery] = useState("");
     const [methodFilter, setMethodFilter] = useState("All");
@@ -140,7 +140,7 @@ export default function EmployeeTransactions() {
     return (
         <div>
             <div className="mb-3">
-                <h1 className={styles.pageTitle}>SHIFT TRANSACTIONS</h1>
+                <h1 className={styles.pageTitle}>TRANSACTIONS</h1>
                 <p className="text-muted small mb-0">
                     Review completed cash and online payments and customer
                     receipt alerts.
@@ -187,7 +187,7 @@ export default function EmployeeTransactions() {
                         }}
                     >
                         <div className="small opacity-75 fw-semibold">
-                            Combined Shift Total
+                            Combined Total
                         </div>
                         <div
                             className={styles.kpiValue}

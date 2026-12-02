@@ -1,43 +1,64 @@
 import { Router } from "express";
 import { writeAuditLog } from "../lib/audit.js";
 import { HttpError } from "../lib/httpError.js";
+import { loadAccount } from "../lib/profiles.js";
+import { rateLimit } from "../lib/rateLimit.js";
 import {
-    optionalEmail,
+    loginPassword,
+    oneOf,
     requiredEmail,
     requiredString,
-    oneOf,
-    strongPassword,
 } from "../lib/validation.js";
 import { createAuthClient, supabase } from "../lib/supabase.js";
-import { authenticate } from "../middleware/auth.js";
+import { authenticateUnverified } from "../middleware/auth.js";
 
 const router = Router();
+const FIFTEEN_MINUTES = 15 * 60 * 1000;
 
-async function findProfileById(id) {
-    const { data, error } = await supabase
-        .from("profiles")
-        .select("id, employee_code, role, full_name, email, phone, station, is_active")
-        .eq("id", id)
-        .maybeSingle();
-    if (error) throw error;
-    return data;
+const loginByAddress = rateLimit({
+    windowMs: FIFTEEN_MINUTES,
+    max: 50,
+    key: (request) => `ip:${request.ip}`,
+    message: "Too many sign-in attempts. Please wait a few minutes.",
+});
+const loginByAccount = rateLimit({
+    windowMs: FIFTEEN_MINUTES,
+    max: 10,
+    key: (request) =>
+        `account:${String(request.body?.identifier || "").trim().toLowerCase()}`,
+    message: "Too many sign-in attempts for this account. Please wait a few minutes.",
+});
+
+function deviceLabel(request) {
+    return (request.get("user-agent") || "").slice(0, 160) || null;
 }
 
-async function recordAuthEvent({ profileId = null, role = null, eventType }) {
+async function recordAuthEvent(request, { profileId = null, role = null, eventType }) {
     const { error } = await supabase.from("auth_audit_events").insert({
         profile_id: profileId,
         attempted_role: role,
         event_type: eventType,
+        device_label: deviceLabel(request),
     });
     if (error) throw error;
 }
 
-router.post("/login", async (request, response) => {
+function sessionPayload(session, profile, face) {
+    return {
+        accessToken: session.access_token,
+        refreshToken: session.refresh_token,
+        expiresAt: session.expires_at,
+        profile,
+        face,
+    };
+}
+
+router.post("/login", loginByAddress, loginByAccount, async (request, response) => {
     const role = oneOf(request.body?.role, "Role", ["admin", "employee"]);
     const identifier = requiredString(request.body?.identifier, "Email or staff ID", {
         maxLength: 254,
     });
-    const password = strongPassword(request.body?.password);
+    const password = loginPassword(request.body?.password);
 
     let email = null;
     if (identifier.includes("@")) {
@@ -52,26 +73,22 @@ router.post("/login", async (request, response) => {
         email = profile?.email || null;
     }
 
-    if (!email) {
-        await recordAuthEvent({ role, eventType: "sign_in_failed" });
+    const rejectCredentials = async () => {
+        await recordAuthEvent(request, { role, eventType: "sign_in_failed" });
         throw new HttpError(401, "Email/ID or password is incorrect.", "INVALID_CREDENTIALS");
-    }
+    };
+    if (!email) await rejectCredentials();
 
-    const authClient = createAuthClient();
     const { data, error: signInError } =
-        await authClient.auth.signInWithPassword({
-            email,
-            password,
-        });
+        await createAuthClient().auth.signInWithPassword({ email, password });
+    if (signInError || !data.user || !data.session) await rejectCredentials();
 
-    if (signInError || !data.user || !data.session) {
-        await recordAuthEvent({ role, eventType: "sign_in_failed" });
-        throw new HttpError(401, "Email/ID or password is incorrect.", "INVALID_CREDENTIALS");
-    }
-
-    const profile = await findProfileById(data.user.id);
+    const { profile, face } = await loadAccount(
+        data.user.id,
+        data.session.access_token,
+    );
     if (!profile || !profile.is_active) {
-        await recordAuthEvent({
+        await recordAuthEvent(request, {
             profileId: data.user.id,
             role,
             eventType: profile ? "account_locked" : "sign_in_failed",
@@ -79,7 +96,7 @@ router.post("/login", async (request, response) => {
         throw new HttpError(403, "This account is inactive or not set up for staff access.", "ACCOUNT_INACTIVE");
     }
     if (profile.role !== role) {
-        await recordAuthEvent({
+        await recordAuthEvent(request, {
             profileId: profile.id,
             role,
             eventType: "sign_in_failed",
@@ -97,7 +114,7 @@ router.post("/login", async (request, response) => {
         .eq("id", profile.id);
     if (updateError) throw updateError;
 
-    await recordAuthEvent({
+    await recordAuthEvent(request, {
         profileId: profile.id,
         role,
         eventType: "sign_in_succeeded",
@@ -111,51 +128,49 @@ router.post("/login", async (request, response) => {
         metadata: { role: profile.role },
     });
 
-    response.json({
-        accessToken: data.session.access_token,
-        refreshToken: data.session.refresh_token,
-        expiresAt: data.session.expires_at,
-        profile,
-    });
+    response.json(sessionPayload(data.session, profile, face));
 });
 
-router.post("/refresh", async (request, response) => {
+router.post("/refresh", loginByAddress, async (request, response) => {
     const refreshToken = requiredString(
         request.body?.refreshToken,
         "Refresh token",
         { maxLength: 4096 },
     );
-    const authClient = createAuthClient();
-    const { data, error } = await authClient.auth.refreshSession({
+    const { data, error } = await createAuthClient().auth.refreshSession({
         refresh_token: refreshToken,
     });
     if (error || !data.session || !data.user) {
         throw new HttpError(401, "Your session has expired. Please sign in again.", "UNAUTHENTICATED");
     }
 
-    const profile = await findProfileById(data.user.id);
+    const { profile, face } = await loadAccount(
+        data.user.id,
+        data.session.access_token,
+    );
     if (!profile || !profile.is_active) {
         throw new HttpError(403, "This account is inactive.", "ACCOUNT_INACTIVE");
     }
-    response.json({
-        accessToken: data.session.access_token,
-        refreshToken: data.session.refresh_token,
-        expiresAt: data.session.expires_at,
-        profile,
-    });
+    response.json(sessionPayload(data.session, profile, face));
 });
 
-router.get("/me", authenticate, (request, response) => {
-    response.json({ profile: request.user });
+router.get("/me", authenticateUnverified, (request, response) => {
+    response.json({ profile: request.user, face: request.face });
 });
 
-router.post("/logout", authenticate, async (request, response) => {
+router.post("/logout", authenticateUnverified, async (request, response) => {
     const { error } = await supabase.auth.admin.signOut(
         request.authToken,
         "local",
     );
     if (error) {
         throw new HttpError(503, "Unable to end the server session. Please try again.", "SIGN_OUT_FAILED");
+    }
+    if (request.authSessionId) {
+        await supabase
+            .from("face_verification_sessions")
+            .delete()
+            .eq("auth_session_id", request.authSessionId);
     }
     await writeAuditLog({
         actorProfileId: request.user.id,

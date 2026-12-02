@@ -3,19 +3,35 @@ import express from "express";
 import helmet from "helmet";
 import adminRoutes from "./routes/admin.js";
 import authRoutes from "./routes/auth.js";
+import faceRoutes from "./routes/face.js";
 import inventoryRoutes from "./routes/inventory.js";
 import menuRoutes from "./routes/menu.js";
 import orderRoutes from "./routes/orders.js";
+import webhookRoutes from "./routes/webhooks.js";
 import { supabase } from "./lib/supabase.js";
 
 export function createApp() {
     const app = express();
-    const frontendOrigin =
-        process.env.FRONTEND_ORIGIN || "http://localhost:5173";
+    const frontendOrigins = (
+        process.env.FRONTEND_ORIGIN || "http://localhost:5173"
+    )
+        .split(",")
+        .map((origin) => origin.trim())
+        .filter(Boolean);
 
     app.disable("x-powered-by");
+    // Needed for correct client IPs (rate limits, audit device info) behind a proxy.
+    if (process.env.TRUST_PROXY) {
+        app.set(
+            "trust proxy",
+            /^\d+$/.test(process.env.TRUST_PROXY)
+                ? Number(process.env.TRUST_PROXY)
+                : process.env.TRUST_PROXY,
+        );
+    }
     app.use(helmet());
-    app.use(cors({ origin: frontendOrigin }));
+    app.use(cors({ origin: frontendOrigins }));
+    app.use("/api/webhooks", webhookRoutes);
     app.use(express.json({ limit: "1mb" }));
 
     app.get("/api/health", (_request, response) => {
@@ -37,6 +53,7 @@ export function createApp() {
     });
 
     app.use("/api/auth", authRoutes);
+    app.use("/api/face", faceRoutes);
     app.use("/api/menu", menuRoutes);
     app.use("/api", orderRoutes);
     app.use("/api/inventory", inventoryRoutes);

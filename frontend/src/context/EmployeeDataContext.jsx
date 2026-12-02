@@ -9,7 +9,7 @@ import {
 } from "react";
 import { useAuth } from "./AuthContext";
 import { apiRequest } from "../lib/api";
-import { businessDate, dateOffset, mapOrder, mapTransaction } from "../lib/storeData";
+import { businessDate, mapOrder, mapTransaction } from "../lib/storeData";
 import {
     DEFAULT_EMPLOYEE_PREFERENCES,
     SAMPLE_BARCODES,
@@ -68,17 +68,18 @@ export function getIngredientStatus(item) {
 }
 
 export function EmployeeDataProvider({ children }) {
-    const { profile } = useAuth();
+    const { profile: signedInProfile, accessGranted } = useAuth();
+    // Staff data is only requested once sign-in (and face check, if any) is complete.
+    const profile = accessGranted ? signedInProfile : null;
     const [menuWithAvailability, setMenuWithAvailability] = useState([]);
+    const [addOnOptions, setAddOnOptions] = useState([]);
     const [ingredients, setIngredients] = useState([]);
     const [orders, setOrders] = useState([]);
-    const [transactions, setTransactions] = useState([]);
     const [scanLogs, setScanLogs] = useState([]);
     const [preferences, setPreferences] = useState(
         DEFAULT_EMPLOYEE_PREFERENCES,
     );
     const [dailyProducts, setDailyProducts] = useState([]);
-    const [salesTrend, setSalesTrend] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
 
@@ -88,43 +89,40 @@ export function EmployeeDataProvider({ children }) {
             try {
                 const menuResult = await apiRequest("/menu");
                 setMenuWithAvailability(menuResult.items);
+                setAddOnOptions(
+                    (menuResult.modifiers || []).map((modifier) => ({
+                        id: modifier.code,
+                        label: modifier.label,
+                        price: modifier.price,
+                    })),
+                );
 
                 if (!profile) {
                     setIngredients([]);
                     setOrders([]);
-                    setTransactions([]);
                     setScanLogs([]);
                     setDailyProducts([]);
-                    setSalesTrend([]);
                     setError("");
-                    return;
+                    return [];
                 }
 
                 const today = businessDate();
                 const [
                     orderResult,
-                    transactionResult,
                     inventoryResult,
                     movementResult,
                     preferenceResult,
                     productResult,
-                    salesResult,
                 ] = await Promise.all([
                     apiRequest("/orders"),
-                    apiRequest("/transactions"),
                     apiRequest("/inventory/ingredients"),
                     apiRequest("/inventory/movements"),
                     apiRequest("/employee/preferences"),
                     apiRequest(`/reports/daily-products?date=${today}`),
-                    apiRequest(
-                        `/reports/sales-trend?from=${dateOffset(today, -30)}&to=${today}`,
-                    ),
                 ]);
 
-                setOrders(orderResult.orders.map(mapOrder));
-                setTransactions(
-                    transactionResult.transactions.map(mapTransaction),
-                );
+                const mappedOrders = orderResult.orders.map(mapOrder);
+                setOrders(mappedOrders);
                 setIngredients(inventoryResult.ingredients);
                 setScanLogs(
                     movementResult.movements
@@ -142,15 +140,8 @@ export function EmployeeDataProvider({ children }) {
                         orderCount: Number(item.order_count),
                     })),
                 );
-                setSalesTrend(
-                    salesResult.sellingDates.map((point) => ({
-                        date: point.selling_date,
-                        sales: Number(point.sales_amount),
-                        transactions: Number(point.paid_transaction_count),
-                        orders: Number(point.paid_order_count),
-                    })),
-                );
                 setError("");
+                return mappedOrders;
             } catch (requestError) {
                 setError(requestError.message);
                 if (!silent) throw requestError;
@@ -277,6 +268,8 @@ export function EmployeeDataProvider({ children }) {
                         amount_tendered: result.order.amountTendered,
                         change_given: result.order.changeGiven,
                         payment_reference: result.order.paymentReference,
+                        checkout_url: result.order.checkoutUrl,
+                        qr_code_payload: result.order.qrCodePayload,
                         created_at: createdAt,
                         paid_at:
                             result.order.paymentStatus === "paid"
@@ -310,10 +303,25 @@ export function EmployeeDataProvider({ children }) {
                     })),
                 },
             });
-            return { order, transaction };
+            return {
+                order: {
+                    ...order,
+                    checkoutUrl: result.order.checkoutUrl || "",
+                    qrCodePayload: result.order.qrCodePayload || "",
+                    paymentRequestId: result.order.paymentRequestId || "",
+                },
+                transaction,
+            };
         },
         [profile, playOrderChime, refreshData],
     );
+
+    const getKioskPaymentStatus = useCallback(async (orderRecordId) => {
+        const result = await apiRequest(
+            `/kiosk/orders/${orderRecordId}/payment`,
+        );
+        return result.order;
+    }, []);
 
     const updateOrderNotifications = useCallback(
         async (orderId, details) => {
@@ -382,6 +390,32 @@ export function EmployeeDataProvider({ children }) {
         [refreshData],
     );
 
+    const adjustIngredientStock = useCallback(
+        async ({ ingredientId, delta, reason, expirationDate }) => {
+            const ingredient = ingredients.find(
+                (item) => item.id === ingredientId,
+            );
+            if (!ingredient) throw new Error("Inventory item was not found.");
+
+            const quantity = Number(delta);
+            if (!Number.isFinite(quantity) || quantity <= 0) {
+                throw new Error("Stock quantity must be greater than zero.");
+            }
+
+            await apiRequest(`/inventory/ingredients/${ingredientId}/adjustments`, {
+                method: "POST",
+                body: {
+                    quantity,
+                    direction: "add",
+                    reason: reason.trim() || "Stock received",
+                    expirationDate: expirationDate || null,
+                },
+            });
+            await refreshData({ silent: true });
+        },
+        [ingredients, refreshData],
+    );
+
     const updatePreferences = useCallback(
         async (partial) => {
             const body = {};
@@ -420,23 +454,24 @@ export function EmployeeDataProvider({ children }) {
             value={{
                 ingredients,
                 menuWithAvailability,
+                addOnOptions,
                 orders,
                 activeOrdersCount,
-                transactions,
                 scanLogs,
                 sampleBarcodes: SAMPLE_BARCODES,
                 preferences,
                 dailyProducts,
-                salesTrend,
                 loading,
                 error,
                 dismissError,
                 refreshData,
                 completeOrderPayment,
+                getKioskPaymentStatus,
                 updateOrderNotifications,
                 advanceOrderStatus,
                 confirmOrderPayment,
                 logInventoryScan,
+                adjustIngredientStock,
                 updatePreferences,
             }}
         >

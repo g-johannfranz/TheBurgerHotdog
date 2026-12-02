@@ -1,14 +1,79 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAdminData } from "../../context/AdminDataContext";
+import { apiRequest } from "../../lib/api";
 import {
     getPaymentMethodLabel,
     getPaymentStatusLabel,
 } from "../../lib/paymentLabels";
+import { businessDate, dateOffset } from "../../lib/storeData";
 import { numericInputProps } from "../../lib/validation";
 import styles from "./AdminOrders.module.css";
 
+const PERIODS = [
+    { id: "today", label: "Today" },
+    { id: "week", label: "Last 7 days" },
+    { id: "month", label: "This month" },
+    { id: "thirty", label: "Last 30 days" },
+    { id: "custom", label: "Custom" },
+];
+
+const peso = (value) =>
+    `₱${Number(value || 0).toLocaleString("en-PH", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+    })}`;
+
+function reportRange(period, today, customFrom, customTo) {
+    if (period === "week") return { from: dateOffset(today, -6), to: today };
+    if (period === "month") return { from: `${today.slice(0, 7)}-01`, to: today };
+    if (period === "thirty") return { from: dateOffset(today, -29), to: today };
+    if (period === "custom") return { from: customFrom, to: customTo };
+    return { from: today, to: today };
+}
+
+function mapReportProduct(item) {
+    return {
+        id: item.menu_item_id || item.product_name,
+        name: item.product_name,
+        category: item.category_name || "Uncategorized",
+        sold: Number(item.quantity_ordered || 0),
+        orders: Number(item.order_count || 0),
+        revenue: Number(item.sales_amount || 0),
+    };
+}
+
+function nextOrderStatuses(status) {
+    if (status === "Preparing") return ["Ready"];
+    if (status === "Ready") return ["Completed"];
+    return [];
+}
+
+function StatusBadge({ status }) {
+    const statusClass = {
+        "Pending Payment": styles.statusPending,
+        Preparing: styles.statusPreparing,
+        Ready: styles.statusReady,
+        Completed: styles.statusCompleted,
+        Cancelled: styles.statusCancelled,
+    }[status];
+    return (
+        <span className={`${styles.statusBadge} ${statusClass || ""}`}>
+            {status}
+        </span>
+    );
+}
+
 export default function AdminOrders() {
-    const { orders, updateOrderStatus, confirmOrderPayment } = useAdminData();
+    const {
+        orders,
+        dailyProducts,
+        updateOrderStatus,
+        confirmOrderPayment,
+        refreshData,
+        loading,
+        error,
+    } = useAdminData();
+    const today = businessDate();
 
     const [searchQuery, setSearchQuery] = useState("");
     const [statusFilter, setStatusFilter] = useState("All");
@@ -18,45 +83,170 @@ export default function AdminOrders() {
     const [cancelReason, setCancelReason] = useState("");
     const [cashReceived, setCashReceived] = useState("");
     const [actionError, setActionError] = useState("");
+    const [actionBusy, setActionBusy] = useState("");
+    const [refreshing, setRefreshing] = useState(false);
+    const [reportPeriod, setReportPeriod] = useState("today");
+    const [customFrom, setCustomFrom] = useState(dateOffset(today, -6));
+    const [customTo, setCustomTo] = useState(today);
+    const [rangeItems, setRangeItems] = useState([]);
+    const [reportLoading, setReportLoading] = useState(false);
+    const [reportError, setReportError] = useState("");
+
+    const selectedRange = useMemo(
+        () => reportRange(reportPeriod, today, customFrom, customTo),
+        [reportPeriod, today, customFrom, customTo],
+    );
+    const rangeValidationError =
+        !selectedRange.from || !selectedRange.to
+            ? "Choose both a start and end date."
+            : selectedRange.from > selectedRange.to
+              ? "The end date must be on or after the start date."
+              : "";
+    const topItems = reportPeriod === "today" ? dailyProducts : rangeItems;
+    const visibleReportError =
+        reportPeriod === "today"
+            ? ""
+            : rangeValidationError || reportError;
+
+    useEffect(() => {
+        if (reportPeriod === "today" || rangeValidationError) return undefined;
+
+        let active = true;
+        // This loading state synchronizes the local view with the report request.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setReportLoading(true);
+        apiRequest(
+            `/reports/daily-products?from=${selectedRange.from}&to=${selectedRange.to}`,
+        )
+            .then((result) => {
+                if (active) {
+                    setReportError("");
+                    setRangeItems(result.products.map(mapReportProduct));
+                }
+            })
+            .catch((requestError) => {
+                if (active) {
+                    setReportError(requestError.message);
+                    setRangeItems([]);
+                }
+            })
+            .finally(() => {
+                if (active) setReportLoading(false);
+            });
+        return () => {
+            active = false;
+        };
+    }, [
+        reportPeriod,
+        rangeValidationError,
+        selectedRange.from,
+        selectedRange.to,
+    ]);
 
     const filteredOrders = useMemo(() => {
-        return orders.filter((ord) => {
+        return orders.filter((order) => {
             const matchesStatus =
-                statusFilter === "All" || ord.status === statusFilter;
+                statusFilter === "All" || order.status === statusFilter;
             const matchesPayment =
-                paymentFilter === "All" || ord.paymentMethod === paymentFilter;
-            const matchesDate = !dateFilter || ord.date === dateFilter;
-            const q = searchQuery.toLowerCase();
+                paymentFilter === "All" ||
+                order.paymentMethod === paymentFilter;
+            const matchesDate = !dateFilter || order.date === dateFilter;
+            const query = searchQuery.trim().toLowerCase();
             const matchesSearch =
-                ord.id.toLowerCase().includes(q) ||
-                ord.customerName.toLowerCase().includes(q) ||
-                ord.items.some((i) => i.name.toLowerCase().includes(q));
+                !query ||
+                order.id.toLowerCase().includes(query) ||
+                order.customerName.toLowerCase().includes(query) ||
+                order.items.some((item) =>
+                    item.name.toLowerCase().includes(query),
+                );
             return (
                 matchesStatus && matchesPayment && matchesDate && matchesSearch
             );
         });
     }, [orders, searchQuery, statusFilter, paymentFilter, dateFilter]);
 
+    const orderSummary = useMemo(
+        () => ({
+            visible: filteredOrders.length,
+            active: filteredOrders.filter(
+                (order) =>
+                    order.status === "Preparing" || order.status === "Ready",
+            ).length,
+            pending: filteredOrders.filter(
+                (order) => order.paymentStatus === "Pending Payment",
+            ).length,
+            value: filteredOrders
+                .filter((order) => order.status !== "Cancelled")
+                .reduce((sum, order) => sum + order.total, 0),
+        }),
+        [filteredOrders],
+    );
+
+    const chartItems = useMemo(
+        () =>
+            [...topItems]
+                .filter((item) => item.sold > 0)
+                .sort((first, second) => second.sold - first.sold)
+                .slice(0, 7),
+        [topItems],
+    );
+    const maxSold = Math.max(1, ...chartItems.map((item) => item.sold));
+    const totalItemsSold = chartItems.reduce((sum, item) => sum + item.sold, 0);
+    const totalReportItems = topItems.reduce(
+        (sum, item) => sum + item.sold,
+        0,
+    );
+    const totalReportRevenue = topItems.reduce(
+        (sum, item) => sum + item.revenue,
+        0,
+    );
+
     const currentModalOrder = useMemo(() => {
         if (!selectedOrder) return null;
-        return orders.find((o) => o.id === selectedOrder.id) || selectedOrder;
+        return (
+            orders.find((order) => order.id === selectedOrder.id) ||
+            selectedOrder
+        );
     }, [orders, selectedOrder]);
+
+    const handleRefresh = async () => {
+        if (rangeValidationError) return;
+        setRefreshing(true);
+        try {
+            await refreshData({ silent: true });
+            if (reportPeriod !== "today") {
+                const result = await apiRequest(
+                    `/reports/daily-products?from=${selectedRange.from}&to=${selectedRange.to}`,
+                );
+                setReportError("");
+                setRangeItems(result.products.map(mapReportProduct));
+            }
+        } catch (requestError) {
+            setReportError(requestError.message);
+        } finally {
+            setRefreshing(false);
+        }
+    };
 
     const handleStatusChange = async (orderId, nextStatus) => {
         setActionError("");
+        setActionBusy(nextStatus);
         try {
             await updateOrderStatus(orderId, nextStatus);
-        } catch (error) {
-            setActionError(error.message);
+        } catch (requestError) {
+            setActionError(requestError.message);
+        } finally {
+            setActionBusy("");
         }
     };
 
     const handleCancelOrder = async (orderId) => {
         const confirmed = window.confirm(
-            "Cancel this order? If it has been paid, the payment will be refunded.",
+            "Cancel this order? If it has been paid, the payment will be marked as refunded and deducted stock will be restored.",
         );
         if (!confirmed) return;
         setActionError("");
+        setActionBusy("cancel");
         try {
             await updateOrderStatus(
                 orderId,
@@ -65,8 +255,10 @@ export default function AdminOrders() {
                 true,
             );
             setCancelReason("");
-        } catch (error) {
-            setActionError(error.message);
+        } catch (requestError) {
+            setActionError(requestError.message);
+        } finally {
+            setActionBusy("");
         }
     };
 
@@ -78,159 +270,415 @@ export default function AdminOrders() {
             (!Number.isFinite(amount) || amount < order.total)
         ) {
             setActionError(
-                `Cash received must be at least ₱${order.total.toLocaleString()}.`,
+                `Cash received must be at least ${peso(order.total)}.`,
             );
             return;
         }
         setActionError("");
+        setActionBusy("payment");
         try {
             await confirmOrderPayment(order.paymentId, amount);
             setCashReceived("");
-        } catch (error) {
-            setActionError(error.message);
+        } catch (requestError) {
+            setActionError(requestError.message);
+        } finally {
+            setActionBusy("");
         }
     };
 
-    return (
-        <div>
-            <div className="mb-3">
-                <h1 className={styles.pageTitle}>ORDERS MANAGEMENT</h1>
-                <p className="text-muted small mb-0">
-                    Search store orders, review customer alerts, and update
-                    order status or refunds.
-                </p>
-            </div>
+    const resetFilters = () => {
+        setSearchQuery("");
+        setStatusFilter("All");
+        setPaymentFilter("All");
+        setDateFilter("");
+    };
 
-            {actionError && (
-                <div className="alert alert-danger py-2 small" role="alert">
+    const rangeLabel =
+        selectedRange.from === selectedRange.to
+            ? selectedRange.from
+            : `${selectedRange.from} to ${selectedRange.to}`;
+
+    return (
+        <div className={styles.page}>
+            <header className={styles.pageHeader}>
+                <div>
+                    <div className={styles.eyebrow}>Order operations</div>
+                    <h1 className={styles.pageTitle}>ORDERS MANAGEMENT</h1>
+                    <p className={styles.pageSubtitle}>
+                        Track orders, confirm payments, and move each ticket
+                        through fulfillment.
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    className={styles.refreshButton}
+                    onClick={handleRefresh}
+                    disabled={refreshing || Boolean(rangeValidationError)}
+                >
+                    <i
+                        className={`fa-solid fa-rotate ${
+                            refreshing ? "fa-spin" : ""
+                        }`}
+                    ></i>
+                    {refreshing ? "Refreshing" : "Refresh"}
+                </button>
+            </header>
+
+            {error && (
+                <div className="alert alert-danger small" role="alert">
+                    Could not refresh order data: {error}
+                </div>
+            )}
+            {actionError && !currentModalOrder && (
+                <div className="alert alert-danger small" role="alert">
                     {actionError}
                 </div>
             )}
 
-            <div className={styles.panelCard}>
-                <div className="row g-2 mb-3">
-                    <div className="col-12 col-md-4">
-                        <input
-                            type="text"
-                            className="form-control form-control-sm"
-                            placeholder="Search Order ID, customer, or menu item..."
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                        />
+            <section className={styles.summaryGrid} aria-label="Order summary">
+                <article className={styles.summaryCard}>
+                    <span className={styles.summaryIcon}>
+                        <i className="fa-solid fa-receipt"></i>
+                    </span>
+                    <div>
+                        <small>Orders shown</small>
+                        <strong>{orderSummary.visible}</strong>
                     </div>
-                    <div className="col-6 col-md-3">
-                        <select
-                            className="form-select form-select-sm"
-                            value={statusFilter}
-                            onChange={(e) => setStatusFilter(e.target.value)}
-                        >
-                            <option value="All">All Order Statuses</option>
-                            <option value="Pending Payment">Pending Payment</option>
-                            <option value="Preparing">Preparing</option>
-                            <option value="Ready">Ready</option>
-                            <option value="Completed">Completed</option>
-                            <option value="Cancelled">Cancelled</option>
-                        </select>
+                </article>
+                <article className={styles.summaryCard}>
+                    <span className={`${styles.summaryIcon} ${styles.warmIcon}`}>
+                        <i className="fa-solid fa-kitchen-set"></i>
+                    </span>
+                    <div>
+                        <small>In fulfillment</small>
+                        <strong>{orderSummary.active}</strong>
                     </div>
-                    <div className="col-6 col-md-2">
-                        <select
-                            className="form-select form-select-sm"
-                            value={paymentFilter}
-                            onChange={(e) => setPaymentFilter(e.target.value)}
-                        >
-                            <option value="All">All Payments</option>
-                            <option value="Cash">Cash</option>
-                            <option value="Online Payment">Online Payment</option>
-                        </select>
+                </article>
+                <article className={styles.summaryCard}>
+                    <span
+                        className={`${styles.summaryIcon} ${styles.orangeIcon}`}
+                    >
+                        <i className="fa-solid fa-credit-card"></i>
+                    </span>
+                    <div>
+                        <small>Awaiting payment</small>
+                        <strong>{orderSummary.pending}</strong>
                     </div>
-                    <div className="col-12 col-md-3">
-                        <input
-                            type="date"
-                            className="form-control form-control-sm"
-                            value={dateFilter}
-                            onChange={(e) => setDateFilter(e.target.value)}
-                        />
+                </article>
+                <article className={`${styles.summaryCard} ${styles.totalCard}`}>
+                    <span className={styles.summaryIcon}>
+                        <i className="fa-solid fa-peso-sign"></i>
+                    </span>
+                    <div>
+                        <small>Order value</small>
+                        <strong>{peso(orderSummary.value)}</strong>
+                    </div>
+                </article>
+            </section>
+
+            <section
+                className={styles.analyticsCard}
+                aria-labelledby="top-items-title"
+            >
+                <div className={styles.analyticsHeader}>
+                    <div>
+                        <h2 id="top-items-title">Most Ordered Menu Items</h2>
+                        <p>
+                            Ranked by quantity ordered from completed and
+                            active tickets.
+                        </p>
+                    </div>
+                    <div className={styles.periodTabs} aria-label="Report period">
+                        {PERIODS.map((period) => (
+                            <button
+                                key={period.id}
+                                type="button"
+                                className={
+                                    reportPeriod === period.id
+                                        ? styles.periodActive
+                                        : ""
+                                }
+                                onClick={() => setReportPeriod(period.id)}
+                            >
+                                {period.label}
+                            </button>
+                        ))}
                     </div>
                 </div>
 
-                <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0 bg-white">
+                {reportPeriod === "custom" && (
+                    <div className={styles.customRange}>
+                        <label>
+                            From
+                            <input
+                                type="date"
+                                value={customFrom}
+                                max={today}
+                                onChange={(event) =>
+                                    setCustomFrom(event.target.value)
+                                }
+                            />
+                        </label>
+                        <span>to</span>
+                        <label>
+                            Through
+                            <input
+                                type="date"
+                                value={customTo}
+                                min={customFrom || undefined}
+                                max={today}
+                                onChange={(event) =>
+                                    setCustomTo(event.target.value)
+                                }
+                            />
+                        </label>
+                    </div>
+                )}
+
+                <div className={styles.reportMetrics}>
+                    <div>
+                        <span>Items ordered</span>
+                        <strong>{totalReportItems.toLocaleString()}</strong>
+                    </div>
+                    <div>
+                        <span>Menu items</span>
+                        <strong>{topItems.length}</strong>
+                    </div>
+                    <div>
+                        <span>Gross item sales</span>
+                        <strong>{peso(totalReportRevenue)}</strong>
+                    </div>
+                    <div className={styles.rangeMetric}>
+                        <span>Reporting dates</span>
+                        <strong>{rangeLabel || "Choose a range"}</strong>
+                    </div>
+                </div>
+
+                <div className={styles.chartArea} aria-live="polite">
+                    {reportLoading &&
+                    reportPeriod !== "today" &&
+                    !rangeValidationError ? (
+                        <div className={styles.chartEmpty}>
+                            <span className={styles.loadingSpinner}></span>
+                            Loading product totals…
+                        </div>
+                    ) : visibleReportError ? (
+                        <div className={styles.chartEmpty}>
+                            {visibleReportError}
+                        </div>
+                    ) : chartItems.length === 0 ? (
+                        <div className={styles.chartEmpty}>
+                            No menu items were ordered in this period.
+                        </div>
+                    ) : (
+                        <>
+                            <div className={styles.verticalChart}>
+                                <div className={styles.chartYAxis}>
+                                    <span>{maxSold}</span>
+                                    <span>{Math.ceil(maxSold / 2)}</span>
+                                    <span>0</span>
+                                </div>
+                                <div className={styles.barChart}>
+                                    {chartItems.map((item, index) => (
+                                        <div
+                                            className={styles.barColumn}
+                                            key={item.id}
+                                        >
+                                            <strong
+                                                className={styles.barNumber}
+                                            >
+                                                {item.sold}
+                                            </strong>
+                                            <div
+                                                className={styles.barTrack}
+                                                title={`${item.name}: ${item.sold} items across ${item.orders} orders`}
+                                            >
+                                                <span
+                                                    className={styles.barFill}
+                                                    style={{
+                                                        height: `${Math.max(
+                                                            6,
+                                                            (item.sold /
+                                                                maxSold) *
+                                                                100,
+                                                        )}%`,
+                                                    }}
+                                                >
+                                                    <span className={styles.barRank}>
+                                                        #{index + 1}
+                                                    </span>
+                                                </span>
+                                            </div>
+                                            <div className={styles.barLabel}>
+                                                <strong>{item.name}</strong>
+                                                <small>{item.category}</small>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                            <div className={styles.chartFootnote}>
+                                Top {chartItems.length} products account for{" "}
+                                <strong>{totalItemsSold.toLocaleString()}</strong>{" "}
+                                of {totalReportItems.toLocaleString()} items
+                                ordered. Cancelled orders are excluded.
+                            </div>
+                        </>
+                    )}
+                </div>
+            </section>
+
+            <section className={styles.ordersCard} aria-labelledby="orders-title">
+                <div className={styles.ordersHeader}>
+                    <div>
+                        <h2 id="orders-title">Order Queue</h2>
+                        <p>
+                            {filteredOrders.length} of {orders.length} orders
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        className={styles.clearButton}
+                        onClick={resetFilters}
+                        disabled={
+                            !searchQuery &&
+                            statusFilter === "All" &&
+                            paymentFilter === "All" &&
+                            !dateFilter
+                        }
+                    >
+                        Clear filters
+                    </button>
+                </div>
+
+                <div className={styles.filters}>
+                    <label className={styles.searchField}>
+                        <i className="fa-solid fa-magnifying-glass"></i>
+                        <input
+                            type="search"
+                            placeholder="Search ID, customer, or menu item"
+                            aria-label="Search orders"
+                            value={searchQuery}
+                            onChange={(event) =>
+                                setSearchQuery(event.target.value)
+                            }
+                        />
+                    </label>
+                    <select
+                        aria-label="Filter by order status"
+                        value={statusFilter}
+                        onChange={(event) =>
+                            setStatusFilter(event.target.value)
+                        }
+                    >
+                        <option value="All">All order statuses</option>
+                        <option value="Pending Payment">Pending payment</option>
+                        <option value="Preparing">Preparing</option>
+                        <option value="Ready">Ready</option>
+                        <option value="Completed">Completed</option>
+                        <option value="Cancelled">Cancelled</option>
+                    </select>
+                    <select
+                        aria-label="Filter by payment method"
+                        value={paymentFilter}
+                        onChange={(event) =>
+                            setPaymentFilter(event.target.value)
+                        }
+                    >
+                        <option value="All">All payments</option>
+                        <option value="Cash">Cash</option>
+                        <option value="Online Payment">Online payment</option>
+                    </select>
+                    <input
+                        type="date"
+                        aria-label="Filter by order date"
+                        value={dateFilter}
+                        max={today}
+                        onChange={(event) => setDateFilter(event.target.value)}
+                    />
+                </div>
+
+                <div className={styles.tableViewport}>
+                    <table className={styles.orderTable}>
                         <thead>
                             <tr>
-                                <th>Order ID</th>
-                                <th>Date &amp; Time</th>
+                                <th>Order</th>
+                                <th>Date &amp; time</th>
                                 <th>Customer</th>
-                                <th>Ordered Items</th>
-                                <th>Total &amp; Method</th>
-                                <th>Alerts</th>
+                                <th>Items</th>
+                                <th>Total &amp; payment</th>
+                                <th>Alert</th>
                                 <th>Status</th>
-                                <th>Action</th>
+                                <th>
+                                    <span className="visually-hidden">Action</span>
+                                </th>
                             </tr>
                         </thead>
                         <tbody>
-                            {filteredOrders.map((ord) => (
-                                <tr key={ord.id}>
-                                    <td className="fw-bold">{ord.id}</td>
-                                    <td className="small text-muted">
-                                        {ord.date}
-                                        <div>{ord.timeReceived}</div>
+                            {filteredOrders.map((order) => (
+                                <tr key={order.id}>
+                                    <td>
+                                        <strong className={styles.orderId}>
+                                            {order.id}
+                                        </strong>
+                                        <small>{order.diningMode}</small>
                                     </td>
-                                    <td className="small">
-                                        <div className="fw-semibold">
-                                            {ord.customerName}
-                                        </div>
-                                        <span className="text-muted">
-                                            {ord.diningMode}
-                                        </span>
+                                    <td>
+                                        <strong>{order.timeReceived}</strong>
+                                        <small>{order.date}</small>
                                     </td>
-                                    <td className="small">
-                                        {ord.items.map((item, idx) => (
-                                            <div key={idx}>
-                                                {item.qty}x {item.name}
-                                            </div>
-                                        ))}
+                                    <td>
+                                        <strong>{order.customerName}</strong>
+                                        <small>
+                                            {order.customerPhone || "Walk-in"}
+                                        </small>
                                     </td>
-                                    <td className="small">
-                                        <div className="fw-bold">
-                                            ₱{ord.total.toLocaleString()}
-                                        </div>
-                                        <span className="text-muted">
-                                            {getPaymentMethodLabel(
-                                                ord.paymentMethod,
-                                            )}{" "}
-                                            (
-                                            {getPaymentStatusLabel(
-                                                ord.paymentStatus,
+                                    <td>
+                                        <div className={styles.itemList}>
+                                            {order.items
+                                                .slice(0, 3)
+                                                .map((item, index) => (
+                                                    <span
+                                                        key={`${item.name}-${index}`}
+                                                    >
+                                                        <b>{item.qty}×</b>{" "}
+                                                        {item.name}
+                                                    </span>
+                                                ))}
+                                            {order.items.length > 3 && (
+                                                <small>
+                                                    +{order.items.length - 3} more
+                                                </small>
                                             )}
-                                            )
-                                        </span>
-                                    </td>
-                                    <td className="small">
-                                        <div>Text: {ord.smsStatus}</div>
-                                        <div>Email: {ord.emailStatus}</div>
+                                        </div>
                                     </td>
                                     <td>
-                                        <span
-                                            className={`badge ${
-                                                ord.status === "Preparing"
-                                                    ? "bg-warning text-dark"
-                                                    : ord.status === "Ready"
-                                                      ? "bg-success"
-                                                      : ord.status ===
-                                                          "Cancelled"
-                                                        ? "bg-danger"
-                                                        : "bg-secondary"
-                                            }`}
-                                        >
-                                            {ord.status}
+                                        <strong>{peso(order.total)}</strong>
+                                        <small>
+                                            {getPaymentMethodLabel(
+                                                order.paymentMethod,
+                                            )}
+                                            {" · "}
+                                            {getPaymentStatusLabel(
+                                                order.paymentStatus,
+                                            )}
+                                        </small>
+                                    </td>
+                                    <td>
+                                        <span className={styles.alertStatus}>
+                                            <i className="fa-solid fa-envelope"></i>
+                                            {order.emailStatus}
                                         </span>
                                     </td>
                                     <td>
+                                        <StatusBadge status={order.status} />
+                                    </td>
+                                    <td className={styles.actionCell}>
                                         <button
                                             type="button"
-                                            className="btn btn-sm btn-outline-dark"
+                                            className={styles.manageButton}
                                             onClick={() => {
-                                                setSelectedOrder(ord);
+                                                setSelectedOrder(order);
                                                 setCancelReason("");
                                                 setCashReceived("");
                                                 setActionError("");
@@ -241,31 +689,51 @@ export default function AdminOrders() {
                                     </td>
                                 </tr>
                             ))}
-                            {filteredOrders.length === 0 && (
+                            {!loading && filteredOrders.length === 0 && (
                                 <tr>
                                     <td
                                         colSpan="8"
-                                        className="text-center text-muted py-4"
+                                        className={styles.emptyTable}
                                     >
-                                        No matching orders found.
+                                        <i className="fa-solid fa-receipt"></i>
+                                        <strong>No matching orders</strong>
+                                        <span>
+                                            Adjust the search or clear the
+                                            filters.
+                                        </span>
                                     </td>
                                 </tr>
                             )}
                         </tbody>
                     </table>
                 </div>
-            </div>
+            </section>
 
             {currentModalOrder && (
-                <div className={styles.modalBackdrop}>
-                    <div className={styles.modalBox}>
-                        <div className="d-flex justify-content-between align-items-start border-bottom pb-2 mb-3">
+                <div
+                    className={styles.modalBackdrop}
+                    role="presentation"
+                    onMouseDown={(event) => {
+                        if (event.target === event.currentTarget) {
+                            setSelectedOrder(null);
+                        }
+                    }}
+                >
+                    <section
+                        className={styles.modalBox}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="manage-order-title"
+                    >
+                        <header className={styles.modalHeader}>
                             <div>
-                                <h2 className="h5 fw-bold mb-0">
-                                    Order {currentModalOrder.id} (
-                                    {currentModalOrder.diningMode})
+                                <span className={styles.eyebrow}>
+                                    {currentModalOrder.diningMode}
+                                </span>
+                                <h2 id="manage-order-title">
+                                    Order {currentModalOrder.id}
                                 </h2>
-                                <small className="text-muted">
+                                <small>
                                     {currentModalOrder.date} at{" "}
                                     {currentModalOrder.timeReceived}
                                 </small>
@@ -273,179 +741,203 @@ export default function AdminOrders() {
                             <button
                                 type="button"
                                 className="btn-close"
-                                aria-label="Close"
+                                aria-label="Close order details"
                                 onClick={() => setSelectedOrder(null)}
                             ></button>
-                        </div>
+                        </header>
 
-                        <div className="small mb-3">
-                            <div>
-                                <strong>Customer:</strong>{" "}
-                                {currentModalOrder.customerName}
-                            </div>
-                            <div>
-                                <strong>Mobile:</strong>{" "}
-                                {currentModalOrder.customerPhone ||
-                                    "Not provided"}{" "}
-                                (Text: {currentModalOrder.smsStatus})
-                            </div>
-                            <div>
-                                <strong>Email:</strong>{" "}
-                                {currentModalOrder.customerEmail ||
-                                    "Not provided"}{" "}
-                                (Email: {currentModalOrder.emailStatus})
-                            </div>
-                            <div>
-                                <strong>Payment:</strong>{" "}
-                                {getPaymentMethodLabel(
-                                    currentModalOrder.paymentMethod,
-                                )}{" "}
-                                —{" "}
+                        <div className={styles.modalStatusRow}>
+                            <StatusBadge status={currentModalOrder.status} />
+                            <span>
                                 {getPaymentStatusLabel(
                                     currentModalOrder.paymentStatus,
                                 )}
+                            </span>
+                        </div>
+
+                        <div className={styles.customerGrid}>
+                            <div>
+                                <small>Customer</small>
+                                <strong>{currentModalOrder.customerName}</strong>
+                            </div>
+                            <div>
+                                <small>Mobile</small>
+                                <strong>
+                                    {currentModalOrder.customerPhone ||
+                                        "Not provided"}
+                                </strong>
+                            </div>
+                            <div>
+                                <small>Email</small>
+                                <strong>
+                                    {currentModalOrder.customerEmail ||
+                                        "Not provided"}
+                                </strong>
+                            </div>
+                            <div>
+                                <small>Payment method</small>
+                                <strong>
+                                    {getPaymentMethodLabel(
+                                        currentModalOrder.paymentMethod,
+                                    )}
+                                </strong>
                             </div>
                         </div>
 
-                        <div className="border-top border-bottom py-2 mb-3">
-                            {currentModalOrder.items.map((item, idx) => (
-                                <div
-                                    key={idx}
-                                    className="d-flex justify-content-between small py-1"
-                                >
+                        <div className={styles.receiptItems}>
+                            {currentModalOrder.items.map((item, index) => (
+                                <div key={`${item.name}-${index}`}>
                                     <span>
-                                        <strong>{item.qty}x</strong> {item.name}
-                                        {item.notes ? ` (${item.notes})` : ""}
+                                        <b>{item.qty}×</b> {item.name}
+                                        {item.notes && (
+                                            <small>{item.notes}</small>
+                                        )}
                                     </span>
-                                    <span>₱{item.unitPrice * item.qty}</span>
+                                    <strong>
+                                        {peso(item.unitPrice * item.qty)}
+                                    </strong>
                                 </div>
                             ))}
-                            <div className="d-flex justify-content-between fw-bold pt-2 border-top mt-2">
-                                <span>Total Amount</span>
-                                <span>
-                                    ₱{currentModalOrder.total.toLocaleString()}
-                                </span>
+                            <div className={styles.receiptTotal}>
+                                <span>Total amount</span>
+                                <strong>{peso(currentModalOrder.total)}</strong>
                             </div>
                         </div>
 
                         {currentModalOrder.cancelReason && (
-                            <div className="alert alert-danger py-2 px-3 small mb-3">
-                                <strong>Cancel / Refund Note:</strong>{" "}
-                                {currentModalOrder.cancelReason}
+                            <div className={styles.cancelNote}>
+                                <strong>Cancel / refund note</strong>
+                                <span>{currentModalOrder.cancelReason}</span>
                             </div>
                         )}
 
-                        <div className="mb-3">
-                            {currentModalOrder.paymentStatus ===
-                                "Pending Payment" && (
-                                <div className="alert alert-warning small">
-                                    <div className="fw-bold mb-2">
-                                        Payment has not been confirmed.
-                                    </div>
-                                    {currentModalOrder.paymentMethod ===
-                                        "Cash" && (
-                                        <label className="form-label fw-semibold">
-                                            Cash received (₱)
-                                            <input
-                                                type="number"
-                                                min={currentModalOrder.total}
-                                                step="0.01"
-                                                className="form-control form-control-sm mt-1"
-                                                value={cashReceived}
-                                                onChange={(event) =>
-                                                    setCashReceived(
-                                                        event.target.value,
-                                                    )
-                                                }
-                                                {...numericInputProps()}
-                                            />
-                                        </label>
-                                    )}
-                                    <button
-                                        type="button"
-                                        className="btn btn-sm btn-success w-100"
-                                        disabled={!currentModalOrder.paymentId}
-                                        onClick={() =>
-                                            handleConfirmPayment(
-                                                currentModalOrder,
-                                            )
-                                        }
-                                    >
-                                        Confirm Payment Received
-                                    </button>
+                        {actionError && (
+                            <div className="alert alert-danger py-2 small">
+                                {actionError}
+                            </div>
+                        )}
+
+                        {currentModalOrder.paymentStatus ===
+                            "Pending Payment" && (
+                            <div className={styles.paymentPanel}>
+                                <div>
+                                    <strong>Payment is awaiting confirmation</strong>
+                                    <span>
+                                        Confirm only after the customer has paid.
+                                    </span>
                                 </div>
-                            )}
-                            {actionError && (
-                                <div className="alert alert-danger py-2 small">
-                                    {actionError}
-                                </div>
-                            )}
-                            <label className="form-label small fw-bold">
-                                Update Order Progress
-                            </label>
-                            <div className="d-flex flex-wrap gap-2">
-                                {["Preparing", "Ready", "Completed"].map(
-                                    (st) => (
+                                {currentModalOrder.paymentMethod === "Cash" && (
+                                    <label>
+                                        Cash received (₱)
+                                        <input
+                                            type="number"
+                                            min={currentModalOrder.total}
+                                            step="0.01"
+                                            value={cashReceived}
+                                            onChange={(event) =>
+                                                setCashReceived(
+                                                    event.target.value,
+                                                )
+                                            }
+                                            {...numericInputProps()}
+                                        />
+                                    </label>
+                                )}
+                                <button
+                                    type="button"
+                                    className={styles.confirmButton}
+                                    disabled={
+                                        actionBusy === "payment" ||
+                                        !currentModalOrder.paymentId
+                                    }
+                                    onClick={() =>
+                                        handleConfirmPayment(currentModalOrder)
+                                    }
+                                >
+                                    {actionBusy === "payment"
+                                        ? "Confirming…"
+                                        : "Confirm payment received"}
+                                </button>
+                            </div>
+                        )}
+
+                        <div className={styles.progressPanel}>
+                            <div className={styles.sectionLabel}>
+                                <span>Order progress</span>
+                                <small>
+                                    Only the valid next step is available.
+                                </small>
+                            </div>
+                            {nextOrderStatuses(currentModalOrder.status).length >
+                            0 ? (
+                                <div className={styles.progressActions}>
+                                    {nextOrderStatuses(
+                                        currentModalOrder.status,
+                                    ).map((status) => (
                                         <button
-                                            key={st}
+                                            key={status}
                                             type="button"
-                                            className={`btn btn-sm ${
-                                                currentModalOrder.status === st
-                                                    ? "btn-dark"
-                                                    : "btn-outline-dark"
-                                            }`}
+                                            disabled={Boolean(actionBusy)}
                                             onClick={() =>
                                                 handleStatusChange(
                                                     currentModalOrder.id,
-                                                    st,
+                                                    status,
                                                 )
                                             }
                                         >
-                                            {st}
+                                            {actionBusy === status
+                                                ? "Updating…"
+                                                : `Mark ${status}`}
                                         </button>
-                                    ),
-                                )}
-                            </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <p className={styles.progressHint}>
+                                    {currentModalOrder.status ===
+                                    "Pending Payment"
+                                        ? "Confirm payment to move this order into preparation."
+                                        : "This order has no further progress steps."}
+                                </p>
+                            )}
                         </div>
 
-                        {currentModalOrder.status !== "Cancelled" && (
-                            <div className="p-3 rounded bg-light border mb-3">
-                                <label className="form-label small fw-bold text-danger">
-                                    Cancel Order &amp; Mark Refunded
-                                </label>
-                                <div className="input-group input-group-sm">
+                        {!["Completed", "Cancelled"].includes(
+                            currentModalOrder.status,
+                        ) && (
+                            <div className={styles.cancelPanel}>
+                                <div className={styles.sectionLabel}>
+                                    <span>Cancel order</span>
+                                    <small>
+                                        Paid orders are refunded and stock is
+                                        restored.
+                                    </small>
+                                </div>
+                                <div className={styles.cancelActions}>
                                     <input
                                         type="text"
-                                        className="form-control"
-                                        placeholder="Reason for cancellation..."
+                                        placeholder="Reason for cancellation"
                                         value={cancelReason}
-                                        onChange={(e) =>
-                                            setCancelReason(e.target.value)
+                                        onChange={(event) =>
+                                            setCancelReason(event.target.value)
                                         }
                                     />
                                     <button
                                         type="button"
-                                        className="btn btn-danger"
+                                        disabled={Boolean(actionBusy)}
                                         onClick={() =>
                                             handleCancelOrder(
                                                 currentModalOrder.id,
                                             )
                                         }
                                     >
-                                        Cancel &amp; Refund
+                                        {actionBusy === "cancel"
+                                            ? "Cancelling…"
+                                            : "Cancel & refund"}
                                     </button>
                                 </div>
                             </div>
                         )}
-
-                        <button
-                            type="button"
-                            className="btn btn-dark w-100"
-                            onClick={() => setSelectedOrder(null)}
-                        >
-                            Done
-                        </button>
-                    </div>
+                    </section>
                 </div>
             )}
         </div>

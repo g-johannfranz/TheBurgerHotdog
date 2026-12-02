@@ -2,7 +2,7 @@ import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
 export default function ProtectedRoute({ roles = [] }) {
-    const { session, profile, loading } = useAuth();
+    const { session, profile, accessGranted, loading } = useAuth();
     const location = useLocation();
 
     if (loading) {
@@ -17,6 +17,11 @@ export default function ProtectedRoute({ roles = [] }) {
 
     if (!session || !profile) {
         return <Navigate to="/login" state={{ from: location }} replace />;
+    }
+
+    // Signed in, but the face check is still pending: finish it on the login page.
+    if (!accessGranted) {
+        return <Navigate to="/login" replace />;
     }
 
     if (roles.length > 0 && !roles.includes(profile.role)) {

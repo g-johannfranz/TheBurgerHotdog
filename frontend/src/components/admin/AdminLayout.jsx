@@ -69,6 +69,12 @@ export default function AdminLayout({ children }) {
                     badge: activeOrdersCount > 0 ? activeOrdersCount : null,
                 },
                 {
+                    to: "/admin/transactions",
+                    label: "Transactions",
+                    icon: "fa-solid fa-receipt",
+                    badge: null,
+                },
+                {
                     to: "/admin/inventory",
                     label: "Inventory & Stock",
                     icon: "fa-solid fa-boxes-stacked",
@@ -87,8 +93,14 @@ export default function AdminLayout({ children }) {
                 },
                 {
                     to: "/admin/settings-maintenance",
-                    label: "Settings & Maintenance",
+                    label: "System & Maintenance",
                     icon: "fa-solid fa-sliders",
+                    badge: null,
+                },
+                {
+                    to: "/admin/menu-recipes",
+                    label: "Menu & Recipes",
+                    icon: "fa-solid fa-utensils",
                     badge: null,
                 },
                 {

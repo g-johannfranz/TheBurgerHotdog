@@ -1,50 +1,50 @@
 import { Router } from "express";
+import { throwDatabaseError } from "../lib/databaseError.js";
+import {
+    buildStockMap,
+    mapRecipe,
+    servingsLeft,
+} from "../lib/menuAvailability.js";
 import { supabase } from "../lib/supabase.js";
 
 const router = Router();
 
+// Public: the customer kiosk reads the menu before anyone signs in.
 router.get("/", async (_request, response) => {
-    const [menuResult, stockResult] = await Promise.all([
+    const [menuResult, stockResult, modifierResult] = await Promise.all([
         supabase
             .from("menu_items")
             .select(
-                "id, menu_code, name, description, price, icon_key, is_featured, menu_categories(name), menu_recipes(ingredient_id, quantity_per_item, ingredients(id, name))",
+                "id, menu_code, name, description, price, icon_key, is_featured, menu_categories!inner(name, is_active), menu_recipes(ingredient_id, quantity_per_item, ingredients(id, name))",
             )
             .eq("is_active", true)
+            .eq("menu_categories.is_active", true)
             .order("name"),
         supabase
             .from("ingredient_stock_summary")
             .select("id, name, quantity_on_hand"),
+        supabase
+            .from("menu_modifiers")
+            .select("modifier_code, label, price_delta")
+            .eq("is_active", true)
+            .order("label"),
     ]);
 
-    if (menuResult.error) throw menuResult.error;
-    if (stockResult.error) throw stockResult.error;
+    for (const result of [menuResult, stockResult, modifierResult]) {
+        if (result.error) throwDatabaseError(result.error);
+    }
 
-    const stockById = new Map(
-        stockResult.data.map((ingredient) => [
-            ingredient.id,
-            Number(ingredient.quantity_on_hand),
-        ]),
-    );
+    const stockById = buildStockMap(stockResult.data);
 
     response.json({
+        modifiers: modifierResult.data.map((modifier) => ({
+            code: modifier.modifier_code,
+            label: modifier.label,
+            price: Number(modifier.price_delta),
+        })),
         items: menuResult.data.map((row) => {
-            const recipe = (row.menu_recipes || []).map((entry) => ({
-                ingredientId: entry.ingredient_id,
-                name: entry.ingredients?.name || "Ingredient",
-                qty: Number(entry.quantity_per_item),
-            }));
-            const servingsLeft =
-                recipe.length > 0
-                    ? Math.min(
-                          ...recipe.map((entry) =>
-                              Math.floor(
-                                  (stockById.get(entry.ingredientId) || 0) /
-                                      entry.qty,
-                              ),
-                          ),
-                      )
-                    : 0;
+            const recipe = mapRecipe(row.menu_recipes, { withNames: true });
+            const servings = servingsLeft(recipe, stockById);
 
             return {
                 id: row.id,
@@ -56,8 +56,8 @@ router.get("/", async (_request, response) => {
                 featured: row.is_featured,
                 icon: row.icon_key || "fa-burger",
                 recipe,
-                available: servingsLeft > 0,
-                servingsLeft,
+                available: servings > 0,
+                servingsLeft: servings,
                 missingIngredients: recipe
                     .filter(
                         (entry) =>

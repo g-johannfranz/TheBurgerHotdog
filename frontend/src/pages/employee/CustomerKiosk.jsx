@@ -1,68 +1,25 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import QRCode from "qrcode";
 import { useEmployeeData } from "../../context/EmployeeDataContext";
 import { MENU_CATEGORIES } from "../../lib/mockStoreData";
 import { getPaymentMethodLabel } from "../../lib/paymentLabels";
 import styles from "./CustomerKiosk.module.css";
 
 const FLOW_STEPS = ["Menu", "Cart", "Dining", "Payment", "Done"];
-const QR_CODE_SIZE = 21;
-const QR_FINDER_STARTS = [
-    [0, 0],
-    [0, QR_CODE_SIZE - 7],
-    [QR_CODE_SIZE - 7, 0],
-];
-
-function createQrPreview(reference) {
-    const seed = [...reference].reduce(
-        (total, character) => total + character.charCodeAt(0),
-        0,
-    );
-    return Array.from({ length: QR_CODE_SIZE * QR_CODE_SIZE }, (_, index) => {
-        const row = Math.floor(index / QR_CODE_SIZE);
-        const column = index % QR_CODE_SIZE;
-        const finderArea = QR_FINDER_STARTS.find(
-            ([startRow, startColumn]) =>
-                row >= startRow - 1 &&
-                row <= startRow + 7 &&
-                column >= startColumn - 1 &&
-                column <= startColumn + 7,
-        );
-        if (finderArea) {
-            const [startRow, startColumn] = finderArea;
-            const localRow = row - startRow;
-            const localColumn = column - startColumn;
-            if (
-                localRow < 0 ||
-                localRow > 6 ||
-                localColumn < 0 ||
-                localColumn > 6
-            ) {
-                return false;
-            }
-            return (
-                localRow === 0 ||
-                localRow === 6 ||
-                localColumn === 0 ||
-                localColumn === 6 ||
-                (localRow >= 2 &&
-                    localRow <= 4 &&
-                    localColumn >= 2 &&
-                    localColumn <= 4)
-            );
-        }
-        return (row * 11 + column * 7 + row * column * 3 + seed) % 11 < 5;
-    });
-}
-
 export default function CustomerKiosk() {
-    const { menuWithAvailability, completeOrderPayment } = useEmployeeData();
+    const {
+        menuWithAvailability,
+        completeOrderPayment,
+        getKioskPaymentStatus,
+    } = useEmployeeData();
     const [step, setStep] = useState("start");
     const [selectedCategory, setSelectedCategory] = useState("All");
     const [searchQuery, setSearchQuery] = useState("");
     const [cart, setCart] = useState([]);
     const [diningMode, setDiningMode] = useState("");
     const [paymentMethod, setPaymentMethod] = useState("");
-    const [paymentReference, setPaymentReference] = useState("");
+    const [checkoutQr, setCheckoutQr] = useState("");
+    const [paymentCheckError, setPaymentCheckError] = useState("");
     const [customerEmail, setCustomerEmail] = useState("");
     const [completedOrder, setCompletedOrder] = useState(null);
     const [submissionError, setSubmissionError] = useState("");
@@ -92,10 +49,64 @@ export default function CustomerKiosk() {
             return matchesCategory && matchesSearch;
         });
     }, [menuWithAvailability, selectedCategory, searchQuery]);
-    const qrCodePreview = useMemo(
-        () => createQrPreview(paymentReference),
-        [paymentReference],
-    );
+    useEffect(() => {
+        const qrPayload =
+            completedOrder?.qrCodePayload || completedOrder?.checkoutUrl;
+        if (!qrPayload || step !== "online-payment") {
+            return undefined;
+        }
+        let active = true;
+        QRCode.toDataURL(qrPayload, {
+            width: 420,
+            margin: 1,
+            color: { dark: "#202020", light: "#ffffff" },
+        })
+            .then((url) => {
+                if (active) setCheckoutQr(url);
+            })
+            .catch((error) => {
+                if (active) setPaymentCheckError(error.message);
+            });
+        return () => {
+            active = false;
+        };
+    }, [
+        completedOrder?.checkoutUrl,
+        completedOrder?.qrCodePayload,
+        step,
+    ]);
+
+    useEffect(() => {
+        if (step !== "online-payment" || !completedOrder?.recordId) {
+            return undefined;
+        }
+        let active = true;
+        const checkPayment = async () => {
+            try {
+                const status = await getKioskPaymentStatus(
+                    completedOrder.recordId,
+                );
+                if (!active) return;
+                setPaymentCheckError("");
+                if (status.paymentStatus === "paid") {
+                    setCompletedOrder((current) => ({
+                        ...current,
+                        paymentStatus: "Paid",
+                        status: "Preparing",
+                    }));
+                    setStep("done");
+                }
+            } catch (error) {
+                if (active) setPaymentCheckError(error.message);
+            }
+        };
+        checkPayment();
+        const timer = window.setInterval(checkPayment, 2500);
+        return () => {
+            active = false;
+            window.clearInterval(timer);
+        };
+    }, [completedOrder?.recordId, getKioskPaymentStatus, step]);
 
     const addToCart = (item) => {
         if (!item.available) return;
@@ -160,7 +171,6 @@ export default function CustomerKiosk() {
 
     const continueToPayment = () => {
         setPaymentMethod("");
-        setPaymentReference("");
         setStep("payment");
     };
 
@@ -178,7 +188,11 @@ export default function CustomerKiosk() {
                 source: "customer_kiosk",
             });
             setCompletedOrder(result.order);
-            setStep("done");
+            setStep(
+                paymentMethod === "Online Payment"
+                    ? "online-payment"
+                    : "done",
+            );
         } catch (error) {
             setSubmissionError(error.message);
         } finally {
@@ -192,14 +206,19 @@ export default function CustomerKiosk() {
         setSearchQuery("");
         setDiningMode("");
         setPaymentMethod("");
-        setPaymentReference("");
+        setCheckoutQr("");
+        setPaymentCheckError("");
         setCustomerEmail("");
         setCompletedOrder(null);
         setStep("start");
     };
 
     const flowStepIndex = FLOW_STEPS.indexOf(
-        step === "dining" ? "Dining" : step.charAt(0).toUpperCase() + step.slice(1),
+        step === "dining"
+            ? "Dining"
+            : step === "online-payment"
+              ? "Payment"
+              : step.charAt(0).toUpperCase() + step.slice(1),
     );
 
     return (
@@ -536,7 +555,7 @@ export default function CustomerKiosk() {
                                 {
                                     id: "Online Payment",
                                     title: "Online Payment",
-                                    subtitle: "GCash, Maya, QR Ph, or card",
+                                    subtitle: "Scan QR Ph with a supported bank or wallet app",
                                     icon: "fa-qrcode",
                                 },
                             ].map((method) => (
@@ -551,15 +570,6 @@ export default function CustomerKiosk() {
                                     aria-pressed={paymentMethod === method.id}
                                     onClick={() => {
                                         setPaymentMethod(method.id);
-                                        setPaymentReference(
-                                            method.id === "Online Payment"
-                                                ? `QRPH-${Math.floor(
-                                                      100000 +
-                                                          Math.random() *
-                                                              900000,
-                                                  )}`
-                                                : "",
-                                        );
                                     }}
                                 >
                                     <i
@@ -605,50 +615,33 @@ export default function CustomerKiosk() {
                                     </span>
                                     <div>
                                         <strong>Online payment</strong>
-                                        <small>Scan with your payment app</small>
+                                        <small>Secure HitPay checkout</small>
                                     </div>
                                 </div>
                                 <div className={styles.qrPaymentContent}>
-                                    <div
-                                        className={styles.qrCode}
-                                        role="img"
-                                        aria-label="QR Ph demo code preview, not scannable"
-                                    >
-                                        {qrCodePreview.map((isDark, index) => (
-                                            <span
-                                                key={index}
-                                                className={
-                                                    isDark
-                                                        ? styles.qrModuleDark
-                                                        : ""
-                                                }
-                                            ></span>
-                                        ))}
-                                    </div>
+                                    <span className={styles.paymentReadyIcon}>
+                                        <i className="fa-solid fa-shield-halved"></i>
+                                    </span>
                                     <div className={styles.qrInstructions}>
-                                        <span className={styles.demoBadge}>
-                                            DEMO QR PREVIEW
+                                        <span className={styles.secureBadge}>
+                                            SECURE CHECKOUT
                                         </span>
                                         <p>
-                                            Scan your merchant&apos;s QR Ph code
-                                            with a supported payment app and pay
-                                            the amount shown.
+                                            After you place the order, a unique
+                                            scannable HitPay QR code will appear
+                                            here. Scan it with your phone to
+                                            complete payment.
                                         </p>
                                         <p className={styles.qrDisclaimer}>
-                                            This styled preview is not
-                                            scannable. Connect the store&apos;s
-                                            live QR Ph merchant code to accept
-                                            payments.
+                                            Preparation begins automatically
+                                            only after HitPay confirms the
+                                            payment.
                                         </p>
                                         <div>
                                             <span>Order total</span>
                                             <strong>
                                                 ₱{cartTotal.toLocaleString()}
                                             </strong>
-                                        </div>
-                                        <div>
-                                            <span>Payment reference</span>
-                                            <strong>{paymentReference}</strong>
                                         </div>
                                     </div>
                                 </div>
@@ -683,6 +676,63 @@ export default function CustomerKiosk() {
                             </button>
                         </div>
                     </form>
+                </section>
+            )}
+
+            {step === "online-payment" && completedOrder && (
+                <section
+                    className={`${styles.contentPanel} ${styles.narrowPanel} ${styles.paymentWaitingPanel}`}
+                >
+                    <div className={styles.paymentPulse}>
+                        <i className="fa-solid fa-wifi"></i>
+                    </div>
+                    <p className={styles.eyebrow}>Secure HitPay checkout</p>
+                    <h1>Scan to pay</h1>
+                    <p className={styles.paymentWaitingCopy}>
+                        Scan this code with your phone. Keep this screen open;
+                        we&apos;ll move your order to the kitchen as soon as
+                        payment is confirmed.
+                    </p>
+                    <div className={styles.liveQrFrame}>
+                        {checkoutQr ? (
+                            <img
+                                src={checkoutQr}
+                                alt={`HitPay QR code for ${completedOrder.id}`}
+                            />
+                        ) : (
+                            <i className="fa-solid fa-spinner fa-spin"></i>
+                        )}
+                    </div>
+                    <div className={styles.paymentOrderSummary}>
+                        <span>
+                            <small>Order</small>
+                            <strong>{completedOrder.id}</strong>
+                        </span>
+                        <span>
+                            <small>Amount</small>
+                            <strong>
+                                ₱{completedOrder.total.toLocaleString()}
+                            </strong>
+                        </span>
+                    </div>
+                    <a
+                        className={styles.primaryButton}
+                        href={completedOrder.checkoutUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                    >
+                        Open payment page
+                        <i className="fa-solid fa-arrow-up-right-from-square"></i>
+                    </a>
+                    <p className={styles.waitingStatus} aria-live="polite">
+                        <span></span>
+                        Waiting for secure payment confirmation...
+                    </p>
+                    {paymentCheckError && (
+                        <div className="alert alert-warning py-2 small mt-3">
+                            {paymentCheckError}
+                        </div>
+                    )}
                 </section>
             )}
 

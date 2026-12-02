@@ -1,5 +1,28 @@
 import { supabase } from "./supabase.js";
 
+export function classifyAuditSeverity(actionType, metadata = {}) {
+    const action = String(actionType || "");
+    const orderStatus = String(metadata?.status || "");
+
+    if (
+        /(?:deleted|archived|password_reset|face\.reset)$/.test(action) ||
+        (action === "order.status_changed" && orderStatus === "cancelled")
+    ) {
+        return "critical";
+    }
+
+    if (
+        /(?:updated|adjusted|created|enrolled|restored|confirmed|failed|locked)$/.test(
+            action,
+        ) ||
+        action === "order.status_changed"
+    ) {
+        return "warning";
+    }
+
+    return "info";
+}
+
 export async function writeAuditLog({
     actorProfileId = null,
     actionType,
@@ -15,6 +38,7 @@ export async function writeAuditLog({
         target_id: targetId,
         summary,
         metadata,
+        severity: classifyAuditSeverity(actionType, metadata),
     });
 
     if (error) {

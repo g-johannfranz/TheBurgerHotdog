@@ -35,18 +35,18 @@ export default function EmployeeLayout({ children }) {
             to: "/employee/ordering",
             label: "Employee POS",
             icon: "fa-solid fa-money-bill-transfer",
+            badge: null,
+        },
+        {
+            to: "/employee/live-orders",
+            label: "Live Orders",
+            icon: "fa-solid fa-bell-concierge",
             badge: activeOrdersCount > 0 ? activeOrdersCount : null,
         },
         {
             to: "/employee/inventory",
             label: "Store Inventory",
             icon: "fa-solid fa-barcode",
-            badge: null,
-        },
-        {
-            to: "/employee/transactions",
-            label: "Transactions",
-            icon: "fa-solid fa-receipt",
             badge: null,
         },
         {

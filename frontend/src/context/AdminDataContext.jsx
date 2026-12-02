@@ -28,9 +28,24 @@ function mapProfile(user) {
         phone: user.phone || "",
         station: user.station || "",
         active: user.is_active,
+        faceEnrolled: Boolean(user.face_enrolled_at),
+        faceEnrolledAt: user.face_enrolled_at
+            ? displayDateTime(user.face_enrolled_at)
+            : "",
         lastLogin: user.last_login_at
             ? displayDateTime(user.last_login_at)
             : "Never logged in",
+    };
+}
+
+function mapFaceEvent(event) {
+    return {
+        id: event.id,
+        timestamp: displayDateTime(event.created_at),
+        accountName: event.profiles?.full_name || "Unknown staff account",
+        role: event.profiles?.role || "",
+        result: event.result,
+        device: event.device_label || "Unknown device",
     };
 }
 
@@ -51,7 +66,7 @@ function mapMovement(movement) {
         delivery: "Stock received",
         manual_adjustment: "Manual adjustment",
         spoilage: "Spoilage removal",
-        order_consumption: "Order usage",
+        order_deduction: "Order usage",
         order_restoration: "Order cancellation return",
         correction: "Stock correction",
     };
@@ -133,9 +148,12 @@ export function getStockBadgeStatus(item) {
 
 export function AdminDataProvider({ children }) {
     const [ingredients, setIngredients] = useState([]);
+    const [archivedIngredients, setArchivedIngredients] = useState([]);
     const [menuItems, setMenuItems] = useState([]);
     const [orders, setOrders] = useState([]);
     const [employees, setEmployees] = useState([]);
+    const [admins, setAdmins] = useState([]);
+    const [faceEvents, setFaceEvents] = useState([]);
     const [verificationLogs, setVerificationLogs] = useState([]);
     const [stockAdjustments, setStockAdjustments] = useState([]);
     const [integrations, setIntegrations] = useState({
@@ -161,6 +179,7 @@ export function AdminDataProvider({ children }) {
                 const today = businessDate();
                 const [
                     inventoryResult,
+                    archivedInventoryResult,
                     menuResult,
                     orderResult,
                     userResult,
@@ -171,8 +190,10 @@ export function AdminDataProvider({ children }) {
                     transactionResult,
                     salesResult,
                     productResult,
+                    faceResult,
                 ] = await Promise.all([
                     apiRequest("/inventory/ingredients"),
+                    apiRequest("/inventory/ingredients/archived"),
                     apiRequest("/admin/menu-items"),
                     apiRequest("/orders"),
                     apiRequest("/admin/users"),
@@ -185,6 +206,7 @@ export function AdminDataProvider({ children }) {
                         `/reports/sales-trend?from=${dateOffset(today, -30)}&to=${today}`,
                     ),
                     apiRequest(`/reports/daily-products?date=${today}`),
+                    apiRequest("/admin/face-events"),
                 ]);
 
                 const mappedOrders = orderResult.orders.map(mapOrder);
@@ -195,6 +217,7 @@ export function AdminDataProvider({ children }) {
                     ]),
                 );
                 setIngredients(inventoryResult.ingredients);
+                setArchivedIngredients(archivedInventoryResult.ingredients);
                 setMenuItems(menuResult.menuItems.map(mapMenuItem));
                 setOrders(mappedOrders);
                 setEmployees(
@@ -202,6 +225,12 @@ export function AdminDataProvider({ children }) {
                         .filter((user) => user.role === "employee")
                         .map(mapProfile),
                 );
+                setAdmins(
+                    userResult.users
+                        .filter((user) => user.role === "admin")
+                        .map(mapProfile),
+                );
+                setFaceEvents(faceResult.events.map(mapFaceEvent));
                 setVerificationLogs(authResult.events.map(mapAuthEvent));
                 setStockAdjustments(
                     movementResult.movements.map(mapMovement),
@@ -361,9 +390,6 @@ export function AdminDataProvider({ children }) {
             if (lowStockThreshold !== undefined) {
                 details.lowStockThreshold = Number(lowStockThreshold);
             }
-            if (expirationDate !== undefined) {
-                details.expirationDate = expirationDate || null;
-            }
             if (name !== undefined) details.name = name;
             if (category !== undefined) details.category = category;
             if (unit !== undefined) details.unit = unit;
@@ -417,6 +443,27 @@ export function AdminDataProvider({ children }) {
         [refreshData],
     );
 
+    const restoreIngredient = useCallback(
+        async (ingredientId) => {
+            await apiRequest(`/inventory/ingredients/${ingredientId}/restore`, {
+                method: "PATCH",
+            });
+            await refreshData({ silent: true });
+        },
+        [refreshData],
+    );
+
+    const deleteIngredientPermanently = useCallback(
+        async (ingredientId) => {
+            await apiRequest(
+                `/inventory/ingredients/${ingredientId}/permanent`,
+                { method: "DELETE" },
+            );
+            await refreshData({ silent: true });
+        },
+        [refreshData],
+    );
+
     const createIngredient = useCallback(
         async (item) => {
             const result = await apiRequest("/inventory/ingredients", {
@@ -462,6 +509,7 @@ export function AdminDataProvider({ children }) {
                     category: newMenu.category,
                     price: Number(newMenu.price),
                     description: newMenu.description || "",
+                    active: newMenu.active,
                 },
             });
             await refreshData({ silent: true });
@@ -523,11 +571,42 @@ export function AdminDataProvider({ children }) {
         [refreshData],
     );
 
+    const deleteEmployee = useCallback(
+        async (employeeId) => {
+            await apiRequest(`/admin/users/${employeeId}`, {
+                method: "DELETE",
+            });
+            await refreshData({ silent: true });
+        },
+        [refreshData],
+    );
+
     const resetEmployeePassword = useCallback(
         async (employeeId, password) => {
             await apiRequest(`/admin/users/${employeeId}/password`, {
                 method: "PUT",
                 body: { password },
+            });
+            await refreshData({ silent: true });
+        },
+        [refreshData],
+    );
+
+    const enrollFace = useCallback(
+        async (profileId, descriptor) => {
+            await apiRequest(`/admin/users/${profileId}/face`, {
+                method: "PUT",
+                body: { descriptor },
+            });
+            await refreshData({ silent: true });
+        },
+        [refreshData],
+    );
+
+    const resetFace = useCallback(
+        async (profileId) => {
+            await apiRequest(`/admin/users/${profileId}/face`, {
+                method: "DELETE",
             });
             await refreshData({ silent: true });
         },
@@ -612,11 +691,14 @@ export function AdminDataProvider({ children }) {
         <AdminDataContext.Provider
             value={{
                 ingredients,
+                archivedIngredients,
                 menuItems,
                 menuWithStock,
                 orders,
                 activeOrdersCount,
                 employees,
+                admins,
+                faceEvents,
                 verificationLogs,
                 stockAdjustments,
                 integrations,
@@ -637,12 +719,17 @@ export function AdminDataProvider({ children }) {
                 createIngredient,
                 updateIngredient,
                 archiveIngredient,
+                restoreIngredient,
+                deleteIngredientPermanently,
                 saveMenuRecipe,
                 addMenuItem,
                 updateMenuItem,
                 addEmployee,
                 updateEmployee,
+                deleteEmployee,
                 resetEmployeePassword,
+                enrollFace,
+                resetFace,
                 updateIntegration,
             }}
         >

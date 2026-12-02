@@ -4,14 +4,19 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "postinstall": "node scripts/copy-face-models.mjs",
+    "predev": "node scripts/copy-face-models.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/copy-face-models.mjs",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@vladmandic/face-api": "^1.7.15",
     "bootstrap": "^5.3.9",
     "bootstrap-icons": "^1.13.2",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7"

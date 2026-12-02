@@ -1,232 +1,321 @@
-import { useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useEmployeeData } from "../../context/EmployeeDataContext";
-import {
-    getPaymentMethodLabel,
-    getPaymentStatusLabel,
-} from "../../lib/paymentLabels";
+import { getPaymentMethodLabel } from "../../lib/paymentLabels";
 import { numericInputProps } from "../../lib/validation";
-import { ADD_ON_OPTIONS, MENU_CATEGORIES } from "../../lib/mockStoreData";
+import { MENU_CATEGORIES } from "../../lib/mockStoreData";
 import styles from "./EmployeeOrdering.module.css";
 
-const ORDER_STEPS = [
-    { id: 1, label: "1. Welcome" },
-    { id: 2, label: "2. Menu" },
-    { id: 3, label: "3. Cart" },
-    { id: 4, label: "4. Payment" },
-    { id: 5, label: "5. Done" },
-];
+const ACTIVE_STATUSES = ["Pending Payment", "Preparing", "Ready"];
 
-export default function EmployeeOrdering() {
-    const navigate = useNavigate();
-    const incomingRef = useRef(null);
+const peso = (value) =>
+    `₱${Number(value || 0).toLocaleString("en-PH", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+    })}`;
+
+function OrderStatus({ status }) {
+    const statusClass = {
+        "Pending Payment": styles.pending,
+        Preparing: styles.preparing,
+        Ready: styles.ready,
+        Completed: styles.completed,
+        Cancelled: styles.cancelled,
+    }[status];
+    return (
+        <span className={`${styles.statusBadge} ${statusClass || ""}`}>
+            {status}
+        </span>
+    );
+}
+
+export default function EmployeeOrdering({ initialWorkspace = "register" }) {
+    const searchRef = useRef(null);
     const {
         menuWithAvailability,
+        addOnOptions,
         orders,
-        activeOrdersCount,
         preferences,
+        loading,
+        refreshData,
         completeOrderPayment,
-        updateOrderNotifications,
         advanceOrderStatus,
         confirmOrderPayment,
-        updatePreferences,
     } = useEmployeeData();
 
-    const [step, setStep] = useState(1);
+    const [workspace, setWorkspace] = useState(initialWorkspace);
     const [diningMode, setDiningMode] = useState(
         preferences.defaultDiningMode || "Dine-In",
     );
     const [selectedCategory, setSelectedCategory] = useState("All");
     const [searchQuery, setSearchQuery] = useState("");
     const [cart, setCart] = useState([]);
-
     const [customizingItem, setCustomizingItem] = useState(null);
     const [customQty, setCustomQty] = useState(1);
     const [selectedAddOns, setSelectedAddOns] = useState([]);
     const [customNote, setCustomNote] = useState("");
 
+    const [checkoutOpen, setCheckoutOpen] = useState(false);
     const [paymentMethod, setPaymentMethod] = useState("Cash");
     const [amountTendered, setAmountTendered] = useState("");
-    const [onlinePaymentStatus, setOnlinePaymentStatus] = useState("Idle");
-    const [paymentError, setPaymentError] = useState("");
-
-    const [completedOrder, setCompletedOrder] = useState(null);
     const [customerName, setCustomerName] = useState("");
     const [customerPhone, setCustomerPhone] = useState("");
     const [customerEmail, setCustomerEmail] = useState("");
-    const [sendEmail, setSendEmail] = useState(true);
-    const [alertFeedback, setAlertFeedback] = useState("");
+    const [paymentError, setPaymentError] = useState("");
+    const [processingPayment, setProcessingPayment] = useState(false);
+    const [pendingOnlinePayment, setPendingOnlinePayment] = useState(null);
+    const [completedOrder, setCompletedOrder] = useState(null);
+
+    const [queueFilter, setQueueFilter] = useState("Active");
     const [incomingCashReceived, setIncomingCashReceived] = useState({});
-    const [incomingPaymentError, setIncomingPaymentError] = useState("");
+    const [busyOrderId, setBusyOrderId] = useState("");
+    const [queueError, setQueueError] = useState("");
+    const [refreshing, setRefreshing] = useState(false);
 
-    const [orderStatusFilter, setOrderStatusFilter] = useState("All");
+    useEffect(() => {
+        const focusSearch = (event) => {
+            if (
+                event.key !== "/" ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.altKey ||
+                ["INPUT", "TEXTAREA", "SELECT"].includes(
+                    document.activeElement?.tagName,
+                )
+            ) {
+                return;
+            }
+            event.preventDefault();
+            setWorkspace("register");
+            window.requestAnimationFrame(() => searchRef.current?.focus());
+        };
 
-    const featuredItems = useMemo(
-        () => menuWithAvailability.filter((item) => item.featured),
-        [menuWithAvailability],
-    );
+        window.addEventListener("keydown", focusSearch);
+        return () => window.removeEventListener("keydown", focusSearch);
+    }, []);
+
+    const categories = useMemo(() => {
+        const usedCategories = new Set(
+            menuWithAvailability.map((item) => item.category),
+        );
+        return MENU_CATEGORIES.filter(
+            (category) => category === "All" || usedCategories.has(category),
+        );
+    }, [menuWithAvailability]);
 
     const filteredMenu = useMemo(() => {
-        return menuWithAvailability.filter((item) => {
-            const matchesCategory =
-                selectedCategory === "All" ||
-                item.category === selectedCategory;
-            const matchesSearch =
-                item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                item.description
-                            .toLowerCase()
-                            .includes(searchQuery.toLowerCase());
-            return matchesCategory && matchesSearch;
-        });
-    }, [menuWithAvailability, selectedCategory, searchQuery]);
+        const query = searchQuery.trim().toLowerCase();
+        return menuWithAvailability.filter(
+            (item) =>
+                (selectedCategory === "All" ||
+                    item.category === selectedCategory) &&
+                (!query ||
+                    item.name.toLowerCase().includes(query) ||
+                    item.description.toLowerCase().includes(query)),
+        );
+    }, [menuWithAvailability, searchQuery, selectedCategory]);
 
-    const cartItemCount = useMemo(
-        () => cart.reduce((sum, item) => sum + item.quantity, 0),
-        [cart],
+    const cartItemCount = cart.reduce(
+        (total, item) => total + item.quantity,
+        0,
     );
-
-    const cartSubtotal = useMemo(
-        () =>
-            cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0),
-        [cart],
+    const cartTotal = cart.reduce(
+        (total, item) => total + item.unitPrice * item.quantity,
+        0,
     );
+    const numericTendered = Number(amountTendered) || 0;
+    const changeDue = Math.max(0, numericTendered - cartTotal);
 
-    const grandTotal = cartSubtotal;
+    const activeOrders = orders.filter((order) =>
+        ACTIVE_STATUSES.includes(order.status),
+    );
+    const paymentQueueCount = orders.filter(
+        (order) => order.paymentStatus === "Pending Payment",
+    ).length;
+    const preparingCount = orders.filter(
+        (order) => order.status === "Preparing",
+    ).length;
+    const readyCount = orders.filter((order) => order.status === "Ready").length;
 
-    const filteredIncomingOrders = useMemo(() => {
-        if (orderStatusFilter === "All") return orders;
-        return orders.filter((ord) => ord.status === orderStatusFilter);
-    }, [orders, orderStatusFilter]);
-
-    const getCartQtyForMenu = (menuId) => {
-        return cart
-            .filter((row) => row.menuId === menuId)
-            .reduce((sum, row) => sum + row.quantity, 0);
-    };
-
-    const quickAddToCart = (item) => {
-        if (!item.available) return;
-        const alreadyInCart = getCartQtyForMenu(item.id);
-        if (alreadyInCart + 1 > item.servingsLeft) return;
-
-        setCart((prev) => {
-            const existingIndex = prev.findIndex(
-                (row) => row.menuId === item.id && !row.notes,
+    const queueOrders = useMemo(() => {
+        const priority = {
+            "Pending Payment": 0,
+            Preparing: 1,
+            Ready: 2,
+            Completed: 3,
+            Cancelled: 4,
+        };
+        return orders
+            .filter((order) => {
+                if (queueFilter === "Active") {
+                    return ACTIVE_STATUSES.includes(order.status);
+                }
+                if (queueFilter === "Needs payment") {
+                    return order.paymentStatus === "Pending Payment";
+                }
+                return order.status === queueFilter;
+            })
+            .sort(
+                (first, second) =>
+                    (priority[first.status] ?? 9) -
+                    (priority[second.status] ?? 9),
             );
-            if (existingIndex >= 0) {
-                return prev.map((row, idx) =>
-                    idx === existingIndex
+    }, [orders, queueFilter]);
+
+    const quantityInCart = (menuId) =>
+        cart
+            .filter((item) => item.menuId === menuId)
+            .reduce((total, item) => total + item.quantity, 0);
+
+    const addToCart = (item) => {
+        if (!item.available || quantityInCart(item.id) >= item.servingsLeft) {
+            return;
+        }
+        setCart((current) => {
+            const existing = current.find(
+                (row) =>
+                    row.menuId === item.id &&
+                    !row.notes &&
+                    !(row.modifierCodes || []).length,
+            );
+            if (existing) {
+                return current.map((row) =>
+                    row.lineId === existing.lineId
                         ? { ...row, quantity: row.quantity + 1 }
                         : row,
                 );
             }
             return [
-                ...prev,
+                ...current,
                 {
-                    lineId: `${item.id}-plain-${Date.now()}`,
+                    lineId: `${item.id}-${crypto.randomUUID()}`,
                     menuId: item.id,
                     name: item.name,
                     unitPrice: item.price,
                     quantity: 1,
                     notes: "",
+                    modifierCodes: [],
                 },
             ];
         });
     };
 
-    const openCustomizeModal = (item) => {
+    const openCustomizer = (item) => {
+        if (!item.available) return;
         setCustomizingItem(item);
         setCustomQty(1);
         setSelectedAddOns([]);
         setCustomNote("");
     };
 
-    const toggleAddOn = (addOnId) => {
-        setSelectedAddOns((prev) =>
-            prev.includes(addOnId)
-                ? prev.filter((id) => id !== addOnId)
-                : [...prev, addOnId],
-        );
-    };
-
     const customUnitPrice = useMemo(() => {
         if (!customizingItem) return 0;
-        const addOnTotal = selectedAddOns.reduce((sum, id) => {
-            const found = ADD_ON_OPTIONS.find((opt) => opt.id === id);
-            return sum + (found ? found.price : 0);
-        }, 0);
-        return customizingItem.price + addOnTotal;
-    }, [customizingItem, selectedAddOns]);
+        return selectedAddOns.reduce((total, modifierCode) => {
+            const modifier = addOnOptions.find(
+                (option) => option.id === modifierCode,
+            );
+            return total + (modifier?.price || 0);
+        }, customizingItem.price);
+    }, [addOnOptions, customizingItem, selectedAddOns]);
 
-    const confirmCustomizeAdd = () => {
+    const addCustomizedItem = () => {
         if (!customizingItem) return;
-        const alreadyInCart = getCartQtyForMenu(customizingItem.id);
-        const maxAllowed = Math.max(
-            0,
-            customizingItem.servingsLeft - alreadyInCart,
-        );
-        const safeQty = Math.min(customQty, maxAllowed);
-        if (safeQty <= 0) {
+        const available =
+            customizingItem.servingsLeft - quantityInCart(customizingItem.id);
+        const quantity = Math.min(customQty, available);
+        if (quantity <= 0) {
             setCustomizingItem(null);
             return;
         }
-
         const addOnLabels = selectedAddOns
-            .map((id) => ADD_ON_OPTIONS.find((opt) => opt.id === id)?.label)
+            .map(
+                (modifierCode) =>
+                    addOnOptions.find(
+                        (option) => option.id === modifierCode,
+                    )?.label,
+            )
             .filter(Boolean);
-        const combinedNotes = [...addOnLabels, customNote.trim()]
+        const notes = [...addOnLabels, customNote.trim()]
             .filter(Boolean)
-            .join(", ");
+            .join(" · ");
 
-        setCart((prev) => [
-            ...prev,
+        setCart((current) => [
+            ...current,
             {
-                lineId: `${customizingItem.id}-${Date.now()}`,
+                lineId: `${customizingItem.id}-${crypto.randomUUID()}`,
                 menuId: customizingItem.id,
                 name: customizingItem.name,
                 unitPrice: customUnitPrice,
-                quantity: safeQty,
-                notes: combinedNotes,
+                quantity,
+                notes,
                 modifierCodes: selectedAddOns,
             },
         ]);
         setCustomizingItem(null);
     };
 
-    const updateCartLineQty = (lineId, delta) => {
-        setCart((prev) =>
-            prev
-                .map((row) => {
-                    if (row.lineId !== lineId) return row;
-                    const menu = menuWithAvailability.find(
-                        (m) => m.id === row.menuId,
-                    );
-                    const otherLinesQty =
-                        getCartQtyForMenu(row.menuId) - row.quantity;
-                    const maxForLine = menu
-                        ? Math.max(1, menu.servingsLeft - otherLinesQty)
-                        : 99;
-                    const nextQty = Math.min(maxForLine, row.quantity + delta);
-                    return { ...row, quantity: nextQty };
-                })
-                .filter((row) => row.quantity > 0),
-        );
+    const updateQuantity = (lineId, delta) => {
+        setCart((current) => {
+            const selectedLine = current.find(
+                (row) => row.lineId === lineId,
+            );
+            if (!selectedLine) return current;
+            const nextQuantity = selectedLine.quantity + delta;
+            if (delta > 0) {
+                const menuItem = menuWithAvailability.find(
+                    (item) => item.id === selectedLine.menuId,
+                );
+                if (
+                    !menuItem ||
+                    quantityInCart(selectedLine.menuId) >= menuItem.servingsLeft
+                ) {
+                    return current;
+                }
+            }
+            return current
+                .map((row) =>
+                    row.lineId === lineId
+                        ? { ...row, quantity: nextQuantity }
+                        : row,
+                )
+                .filter((row) => row.quantity > 0);
+        });
     };
 
-    const removeCartLine = (lineId) => {
-        setCart((prev) => prev.filter((row) => row.lineId !== lineId));
+    const clearCart = () => {
+        setCart([]);
+        setPaymentError("");
+        setCheckoutOpen(false);
+        setAmountTendered("");
+        setCustomerName("");
+        setCustomerPhone("");
+        setCustomerEmail("");
+        window.requestAnimationFrame(() => searchRef.current?.focus());
     };
 
-    const numericTendered = Number(amountTendered) || 0;
-    const changeDue = Math.max(0, numericTendered - grandTotal);
+    const openCheckout = () => {
+        if (!cart.length) return;
+        setPaymentMethod("Cash");
+        setAmountTendered(String(cartTotal));
+        setPaymentError("");
+        setPendingOnlinePayment(null);
+        setCompletedOrder(null);
+        setCheckoutOpen(true);
+    };
 
-    const handleConfirmCashPayment = async () => {
-        if (numericTendered < grandTotal) {
+    const orderCustomerDetails = {
+        customerName: customerName.trim() || "Walk-in Customer",
+        customerPhone: customerPhone.trim(),
+        customerEmail: customerEmail.trim(),
+    };
+
+    const confirmCashPayment = async () => {
+        if (numericTendered < cartTotal) {
             setPaymentError(
-                `Cash received must be at least ₱${grandTotal.toLocaleString()}.`,
+                `Cash received must be at least ${peso(cartTotal)}.`,
             );
             return;
         }
+        setProcessingPayment(true);
         setPaymentError("");
         try {
             const result = await completeOrderPayment({
@@ -234,1355 +323,1177 @@ export default function EmployeeOrdering() {
                 diningMode,
                 paymentMethod: "Cash",
                 amountTendered: numericTendered,
+                ...orderCustomerDetails,
             });
             setCompletedOrder(result.order);
-            setStep(5);
         } catch (error) {
             setPaymentError(error.message);
+        } finally {
+            setProcessingPayment(false);
         }
     };
 
-    const handleStartOnlinePayment = () => {
-        setPaymentError("");
-        setOnlinePaymentStatus("Pending");
-    };
-
-    const handleConfirmOnlinePayment = async () => {
+    const createOnlinePayment = async () => {
+        if (pendingOnlinePayment) return;
+        setProcessingPayment(true);
         setPaymentError("");
         try {
             const result = await completeOrderPayment({
                 cartItems: cart,
                 diningMode,
                 paymentMethod: "Online Payment",
+                ...orderCustomerDetails,
             });
-            await confirmOrderPayment(result.transaction.paymentId);
-            setOnlinePaymentStatus("Paid");
-            setCompletedOrder({
-                ...result.order,
-                paymentStatus: "Paid",
-                status: "Preparing",
-            });
-            setStep(5);
+            setPendingOnlinePayment(result);
         } catch (error) {
             setPaymentError(error.message);
+        } finally {
+            setProcessingPayment(false);
         }
     };
 
-    const handleConfirmIncomingPayment = async (order) => {
-        const cashReceived =
+    const finishOrder = () => {
+        setCompletedOrder(null);
+        setPendingOnlinePayment(null);
+        clearCart();
+    };
+
+    const parkPendingOnlineOrder = () => {
+        setPendingOnlinePayment(null);
+        clearCart();
+        setWorkspace("queue");
+        setQueueFilter("Needs payment");
+    };
+
+    const closeCheckout = () => {
+        if (processingPayment || pendingOnlinePayment) return;
+        setCheckoutOpen(false);
+        setPaymentError("");
+    };
+
+    const refreshOrders = async () => {
+        setRefreshing(true);
+        setQueueError("");
+        try {
+            await refreshData({ silent: true });
+        } catch (error) {
+            setQueueError(error.message);
+        } finally {
+            setRefreshing(false);
+        }
+    };
+
+    const handleIncomingPayment = async (order) => {
+        const tendered =
             order.paymentMethod === "Cash"
                 ? Number(incomingCashReceived[order.id])
                 : undefined;
         if (
             order.paymentMethod === "Cash" &&
-            (!Number.isFinite(cashReceived) || cashReceived < order.total)
+            (!Number.isFinite(tendered) || tendered < order.total)
         ) {
-            setIncomingPaymentError(
-                `Enter cash received of at least ₱${order.total.toLocaleString()} for ${order.id}.`,
+            setQueueError(
+                `Enter at least ${peso(order.total)} for ${order.id}.`,
             );
             return;
         }
-        setIncomingPaymentError("");
+        setBusyOrderId(order.id);
+        setQueueError("");
         try {
-            await confirmOrderPayment(order.paymentId, cashReceived);
+            await confirmOrderPayment(order.paymentId, tendered);
+            setIncomingCashReceived((current) => {
+                const next = { ...current };
+                delete next[order.id];
+                return next;
+            });
         } catch (error) {
-            setIncomingPaymentError(error.message);
+            setQueueError(error.message);
+        } finally {
+            setBusyOrderId("");
         }
     };
 
-    const handleSendCustomerAlerts = (e) => {
-        e.preventDefault();
-        if (!completedOrder) return;
+    const handleStatus = async (order, nextStatus) => {
+        setBusyOrderId(order.id);
+        setQueueError("");
+        try {
+            await advanceOrderStatus(order.id, nextStatus);
+        } catch (error) {
+            setQueueError(error.message);
+        } finally {
+            setBusyOrderId("");
+        }
+    };
 
-        updateOrderNotifications(completedOrder.id, {
-            customerName: customerName.trim() || "Walk-in Customer",
-            customerPhone: customerPhone.trim(),
-            customerEmail:
-                sendEmail && customerEmail.trim()
-                    ? customerEmail.trim()
-                    : "",
-        }).then(() => {
-            setAlertFeedback(
-                sendEmail && customerEmail.trim()
-                    ? "Customer details saved. Email delivery is not configured."
-                    : "Customer details saved. No email notification requested.",
+    useEffect(() => {
+        if (!pendingOnlinePayment) return undefined;
+        const paymentId = pendingOnlinePayment.transaction.paymentId;
+        const confirmFromQueue = async () => {
+            const refreshedOrders = await refreshData({ silent: true });
+            const paidOrder = (refreshedOrders || []).find(
+                (order) =>
+                    order.paymentId === paymentId &&
+                    order.paymentStatus === "Paid",
             );
-        }).catch((error) => {
-            setAlertFeedback(error.message);
-        });
-
-        if (preferences.autoReturnWelcome) {
-            window.setTimeout(() => {
-                resetForNextCustomer();
-            }, 1500);
-        }
-    };
-
-    const resetForNextCustomer = () => {
-        setCart([]);
-        setStep(1);
-        setDiningMode(preferences.defaultDiningMode || "Dine-In");
-        setSelectedCategory("All");
-        setSearchQuery("");
-        setPaymentMethod("Cash");
-        setAmountTendered("");
-        setOnlinePaymentStatus("Idle");
-        setPaymentError("");
-        setCompletedOrder(null);
-        setCustomerName("");
-        setCustomerPhone("");
-        setCustomerEmail("");
-        setAlertFeedback("");
-    };
-
-    const scrollToIncomingOrders = () => {
-        incomingRef.current?.scrollIntoView({ behavior: "smooth" });
-    };
+            if (paidOrder) {
+                setCompletedOrder(paidOrder);
+                setPendingOnlinePayment(null);
+            }
+        };
+        const timer = window.setInterval(() => {
+            confirmFromQueue().catch((error) =>
+                setPaymentError(error.message),
+            );
+        }, 3000);
+        return () => window.clearInterval(timer);
+    }, [pendingOnlinePayment, refreshData]);
 
     return (
-        <div>
-            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div className={styles.posShell}>
+            <header className={styles.pageHeader}>
                 <div>
-                    <h1 className={styles.pageTitle}>CUSTOMER ORDERING</h1>
-                    <p className="text-muted small mb-0">
-                        Take walk-in orders, accept payments, and manage live
-                        kitchen orders.
+                    <span className={styles.eyebrow}>Counter operations</span>
+                    <h1>Employee POS</h1>
+                    <p>
+                        Fast entry for walk-ins while kiosk orders flow through
+                        the same live queue.
                     </p>
                 </div>
-
-                <div className="d-flex flex-wrap gap-2">
+                <div className={styles.workspaceSwitch} role="tablist">
                     <button
                         type="button"
-                        className="btn btn-sm btn-outline-dark"
-                        onClick={scrollToIncomingOrders}
+                        role="tab"
+                        aria-selected={workspace === "register"}
+                        className={
+                            workspace === "register" ? styles.selectedTab : ""
+                        }
+                        onClick={() => setWorkspace("register")}
                     >
-                        <i className="fa-solid fa-bell me-1"></i>
-                        Incoming Orders ({activeOrdersCount})
+                        <i className="fa-solid fa-cash-register"></i>
+                        Register
                     </button>
                     <button
                         type="button"
-                        className="btn btn-sm btn-outline-dark"
-                        onClick={() => navigate("/employee/inventory")}
+                        role="tab"
+                        aria-selected={workspace === "queue"}
+                        className={
+                            workspace === "queue" ? styles.selectedTab : ""
+                        }
+                        onClick={() => setWorkspace("queue")}
                     >
-                        <i className="fa-solid fa-boxes-stacked me-1"></i>
-                        Check Inventory
+                        <i className="fa-solid fa-bell-concierge"></i>
+                        Live orders
+                        {activeOrders.length > 0 && (
+                            <span>{activeOrders.length}</span>
+                        )}
                     </button>
                 </div>
-            </div>
+            </header>
 
-            <div className={`${styles.stepTracker} mb-4`}>
-                {ORDER_STEPS.map((s) => (
-                    <span
-                        key={s.id}
-                        className={`${styles.stepPill} ${
-                            step === s.id
-                                ? styles.stepPillActive
-                                : step > s.id
-                                  ? styles.stepPillDone
-                                  : ""
-                        }`}
-                    >
-                        {s.label}
-                    </span>
-                ))}
-                <span className="ms-auto small fw-semibold align-self-center">
-                    Mode: {diningMode}
-                </span>
-            </div>
-
-            <div className="row g-4">
-                <div className="col-12 col-xl-8">
-                    {step === 1 && (
-                        <div className={styles.welcomeHero}>
-                            <span
-                                className="badge text-uppercase mb-2"
-                                style={{
-                                    backgroundColor: "var(--brand-primary)",
-                                    color: "var(--brand-dark)",
-                                }}
-                            >
-                                Walk-In Counter POS
-                            </span>
-                            <h2 className={styles.heroTitle}>
-                                FRESH{" "}
-                                <span className={styles.heroAccent}>
-                                    BURGERS
-                                </span>{" "}
-                                &amp;{" "}
-                                <span className={styles.heroAccent}>
-                                    HOTDOGS
-                                </span>{" "}
-                                READY TO SERVE
-                            </h2>
-                            <p className="opacity-75 mb-4">
-                                Choose Dine-In or Take-Out below, then tap Start
-                                Order to open the menu.
-                            </p>
-
-                            <div className="row g-3 mb-4">
-                                <div className="col-6 col-sm-4">
-                                    <button
-                                        type="button"
-                                        className={`w-100 ${styles.diningChoice} ${
-                                            diningMode === "Dine-In"
-                                                ? styles.diningChoiceActive
-                                                : ""
-                                        }`}
-                                        onClick={() => setDiningMode("Dine-In")}
-                                    >
-                                        <i className="fa-solid fa-utensils me-2"></i>
-                                        Dine-In
-                                    </button>
-                                </div>
-                                <div className="col-6 col-sm-4">
-                                    <button
-                                        type="button"
-                                        className={`w-100 ${styles.diningChoice} ${
-                                            diningMode === "Take-Out"
-                                                ? styles.diningChoiceActive
-                                                : ""
-                                        }`}
-                                        onClick={() =>
-                                            setDiningMode("Take-Out")
-                                        }
-                                    >
-                                        <i className="fa-solid fa-bag-shopping me-2"></i>
-                                        Take-Out
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div className="d-flex flex-wrap gap-2 mb-4">
-                                <button
-                                    type="button"
-                                    className={`${styles.btnPrimary} fs-5 px-4`}
-                                    onClick={() => setStep(2)}
-                                >
-                                    <i className="fa-solid fa-play me-2"></i>
-                                    Start Order
-                                </button>
-                                <button
-                                    type="button"
-                                    className="btn btn-outline-light"
-                                    onClick={scrollToIncomingOrders}
-                                >
-                                    View Incoming Orders
-                                </button>
-                                <button
-                                    type="button"
-                                    className="btn btn-outline-light"
-                                    onClick={() =>
-                                        navigate("/employee/inventory")
+            {workspace === "register" ? (
+                <div className={styles.registerGrid}>
+                    <section className={styles.catalogPanel}>
+                        <div className={styles.catalogToolbar}>
+                            <label className={styles.searchBox}>
+                                <i className="fa-solid fa-magnifying-glass"></i>
+                                <input
+                                    ref={searchRef}
+                                    type="search"
+                                    aria-label="Search menu"
+                                    placeholder="Search menu..."
+                                    value={searchQuery}
+                                    onChange={(event) =>
+                                        setSearchQuery(event.target.value)
                                     }
-                                >
-                                    Open Inventory
-                                </button>
-                            </div>
-
-                            <div className="border-top border-secondary pt-3">
-                                <div className="small text-uppercase fw-bold opacity-75 mb-2">
-                                    Today&apos;s Featured Favorites
-                                </div>
-                                <div className="row g-2">
-                                    {featuredItems.map((item) => (
-                                        <div
-                                            key={item.id}
-                                            className="col-12 col-sm-6"
-                                        >
-                                            <div
-                                                className="p-2 px-3 rounded-3 d-flex justify-content-between align-items-center"
-                                                style={{
-                                                    backgroundColor:
-                                                        "rgba(255,255,255,0.08)",
-                                                }}
-                                            >
-                                                <div>
-                                                    <div className="fw-semibold small">
-                                                        {item.name}
-                                                    </div>
-                                                    <small className="opacity-75">
-                                                        {item.available
-                                                            ? "Ready to order"
-                                                            : "Out of stock"}
-                                                    </small>
-                                                </div>
-                                                <span
-                                                    className="fw-bold"
-                                                    style={{
-                                                        color: "var(--brand-primary)",
-                                                    }}
-                                                >
-                                                    ₱{item.price}
-                                                </span>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {step === 2 && (
-                        <div className={styles.panelCard}>
-                            <div
-                                className={`${styles.cartSummaryPill} mb-3 flex-wrap`}
-                            >
-                                <div>
-                                    <span className="small opacity-75 me-2">
-                                        Current Cart:
-                                    </span>
-                                    <strong>
-                                        {cartItemCount}{" "}
-                                        {cartItemCount === 1 ? "item" : "items"}
-                                    </strong>{" "}
-                                    &bull;{" "}
-                                    <strong
-                                        style={{
-                                            color: "var(--brand-primary)",
-                                        }}
-                                    >
-                                        ₱{cartSubtotal.toLocaleString()}
-                                    </strong>
-                                </div>
-                                <div className="d-flex gap-2">
-                                    <button
-                                        type="button"
-                                        className="btn btn-sm btn-outline-light"
-                                        onClick={() => setStep(1)}
-                                    >
-                                        Welcome Screen
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="btn btn-sm fw-bold"
-                                        style={{
-                                            backgroundColor:
-                                                "var(--brand-primary)",
-                                            color: "var(--brand-dark)",
-                                        }}
-                                        disabled={cart.length === 0}
-                                        onClick={() => setStep(3)}
-                                    >
-                                        View Cart ({cartItemCount})
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div className="row g-2 mb-3">
-                                <div className="col-12 col-md-5">
-                                    <input
-                                        type="text"
-                                        className="form-control"
-                                        placeholder="Search burgers, hotdogs, combos..."
-                                        value={searchQuery}
-                                        onChange={(e) =>
-                                            setSearchQuery(e.target.value)
-                                        }
-                                    />
-                                </div>
-                                <div className="col-12 col-md-7 d-flex gap-2 overflow-auto pb-1">
-                                    {MENU_CATEGORIES.map((cat) => (
-                                        <button
-                                            key={cat}
-                                            type="button"
-                                            className={`${styles.categoryBtn} ${
-                                                selectedCategory === cat
-                                                    ? styles.categoryBtnActive
-                                                    : ""
-                                            }`}
-                                            onClick={() =>
-                                                setSelectedCategory(cat)
-                                            }
-                                        >
-                                            {cat}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            <div className="row g-3">
-                                {filteredMenu.map((item) => {
-                                    const inCartQty = getCartQtyForMenu(
-                                        item.id,
-                                    );
-                                    const remainingToAdd = Math.max(
-                                        0,
-                                        item.servingsLeft - inCartQty,
-                                    );
-                                    return (
-                                        <div
-                                            key={item.id}
-                                            className="col-12 col-md-6"
-                                        >
-                                            <div className={styles.menuCard}>
-                                                <div>
-                                                    <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
-                                                        <div className="d-flex align-items-center gap-2">
-                                                            <div
-                                                                className={
-                                                                    styles.menuIconBox
-                                                                }
-                                                            >
-                                                                <i
-                                                                    className={`fa-solid ${item.icon}`}
-                                                                ></i>
-                                                            </div>
-                                                            <div>
-                                                                <h3 className="h6 fw-bold mb-0">
-                                                                    {item.name}
-                                                                </h3>
-                                                                <small className="text-muted">
-                                                                    {
-                                                                        item.category
-                                                                    }
-                                                                </small>
-                                                            </div>
-                                                        </div>
-                                                        <span
-                                                            className={
-                                                                item.available
-                                                                    ? styles.badgeAvailable
-                                                                    : styles.badgeOut
-                                                            }
-                                                        >
-                                                            {item.available
-                                                                ? `Available (${item.servingsLeft})`
-                                                                : "Out of Stock"}
-                                                        </span>
-                                                    </div>
-
-                                                    <p className="small text-muted mb-2">
-                                                        {item.description}
-                                                    </p>
-
-                                                    {!item.available &&
-                                                        item.missingIngredients
-                                                            .length > 0 && (
-                                                            <div
-                                                                className="small mb-2 fw-semibold"
-                                                                style={{
-                                                                    color: "var(--brand-danger)",
-                                                                }}
-                                                            >
-                                                                Missing stock:{" "}
-                                                                {item.missingIngredients.join(
-                                                                    ", ",
-                                                                )}
-                                                            </div>
-                                                        )}
-                                                </div>
-
-                                                <div className="d-flex justify-content-between align-items-center pt-2 border-top">
-                                                    <span className="fw-bold fs-5">
-                                                        ₱{item.price}
-                                                    </span>
-                                                    <div className="d-flex gap-2">
-                                                        <button
-                                                            type="button"
-                                                            className="btn btn-sm btn-outline-dark"
-                                                            disabled={
-                                                                !item.available ||
-                                                                remainingToAdd <=
-                                                                    0
-                                                            }
-                                                            onClick={() =>
-                                                                openCustomizeModal(
-                                                                    item,
-                                                                )
-                                                            }
-                                                        >
-                                                            Customize
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="btn btn-sm fw-bold"
-                                                            style={{
-                                                                backgroundColor:
-                                                                    item.available &&
-                                                                    remainingToAdd >
-                                                                        0
-                                                                        ? "var(--brand-primary)"
-                                                                        : "var(--brand-disabled)",
-                                                                color:
-                                                                    item.available &&
-                                                                    remainingToAdd >
-                                                                        0
-                                                                        ? "var(--brand-dark)"
-                                                                        : "#ffffff",
-                                                            }}
-                                                            disabled={
-                                                                !item.available ||
-                                                                remainingToAdd <=
-                                                                    0
-                                                            }
-                                                            onClick={() =>
-                                                                quickAddToCart(
-                                                                    item,
-                                                                )
-                                                            }
-                                                        >
-                                                            + Add
-                                                            {inCartQty > 0
-                                                                ? ` (${inCartQty})`
-                                                                : ""}
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    )}
-
-                    {step === 3 && (
-                        <div className={styles.panelCard}>
-                            <div className="d-flex justify-content-between align-items-center mb-3">
-                                <h2 className="h4 fw-bold mb-0">
-                                    Order Cart ({diningMode})
-                                </h2>
-                                <button
-                                    type="button"
-                                    className="btn btn-sm btn-outline-dark"
-                                    onClick={() => setStep(2)}
-                                >
-                                    <i className="fa-solid fa-arrow-left me-1"></i>
-                                    Back to Menu
-                                </button>
-                            </div>
-
-                            {cart.length === 0 ? (
-                                <div className="text-center py-5">
-                                    <p className="text-muted mb-3">
-                                        Your order cart is empty.
-                                    </p>
-                                    <button
-                                        type="button"
-                                        className={styles.btnPrimary}
-                                        onClick={() => setStep(2)}
-                                    >
-                                        Choose Menu Items
-                                    </button>
-                                </div>
-                            ) : (
-                                <>
-                                    <div className="d-flex flex-column gap-2 mb-4">
-                                        {cart.map((row) => (
-                                            <div
-                                                key={row.lineId}
-                                                className="p-3 rounded-3 bg-white border d-flex flex-wrap justify-content-between align-items-center gap-3"
-                                            >
-                                                <div>
-                                                    <div className="fw-bold">
-                                                        {row.name}
-                                                    </div>
-                                                    {row.notes && (
-                                                        <small className="text-muted d-block">
-                                                            Notes: {row.notes}
-                                                        </small>
-                                                    )}
-                                                    <small className="text-muted">
-                                                        ₱{row.unitPrice} each
-                                                    </small>
-                                                </div>
-
-                                                <div className="d-flex align-items-center gap-2">
-                                                    <button
-                                                        type="button"
-                                                        className="btn btn-sm btn-outline-dark"
-                                                        onClick={() =>
-                                                            updateCartLineQty(
-                                                                row.lineId,
-                                                                -1,
-                                                            )
-                                                        }
-                                                    >
-                                                        -
-                                                    </button>
-                                                    <span className="fw-bold px-2">
-                                                        {row.quantity}
-                                                    </span>
-                                                    <button
-                                                        type="button"
-                                                        className="btn btn-sm btn-outline-dark"
-                                                        onClick={() =>
-                                                            updateCartLineQty(
-                                                                row.lineId,
-                                                                1,
-                                                            )
-                                                        }
-                                                    >
-                                                        +
-                                                    </button>
-                                                    <span className="fw-bold ms-3 me-2">
-                                                        ₱
-                                                        {(
-                                                            row.unitPrice *
-                                                            row.quantity
-                                                        ).toLocaleString()}
-                                                    </span>
-                                                    <button
-                                                        type="button"
-                                                        className="btn btn-sm btn-outline-danger"
-                                                        onClick={() =>
-                                                            removeCartLine(
-                                                                row.lineId,
-                                                            )
-                                                        }
-                                                        aria-label="Remove item"
-                                                    >
-                                                        <i className="fa-solid fa-trash"></i>
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-
-                                    <div className="p-3 rounded-3 bg-white border mb-3">
-                                        <div className="d-flex justify-content-between mb-1">
-                                            <span>Subtotal</span>
-                                            <span>
-                                                ₱{cartSubtotal.toLocaleString()}
-                                            </span>
-                                        </div>
-                                        <div className="d-flex justify-content-between mb-2 text-muted small">
-                                            <span>Extra Fees</span>
-                                            <span>₱0</span>
-                                        </div>
-                                        <div className="d-flex justify-content-between fw-bold fs-5 border-top pt-2">
-                                            <span>Grand Total</span>
-                                            <span>
-                                                ₱{grandTotal.toLocaleString()}
-                                            </span>
-                                        </div>
-                                    </div>
-
-                                    <div className="d-flex flex-wrap justify-content-between gap-2">
-                                        <button
-                                            type="button"
-                                            className="btn btn-outline-dark"
-                                            onClick={() => setStep(2)}
-                                        >
-                                            Back to Menu
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className={styles.btnPrimary}
-                                            onClick={() => {
-                                                setAmountTendered(
-                                                    String(grandTotal),
-                                                );
-                                                setStep(4);
-                                            }}
-                                        >
-                                            Proceed to Payment{" "}
-                                            <i className="fa-solid fa-arrow-right ms-1"></i>
-                                        </button>
-                                    </div>
-                                </>
-                            )}
-                        </div>
-                    )}
-
-                    {step === 4 && (
-                        <div className={styles.panelCard}>
-                            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                                <div>
-                                    <span className="small text-muted">
-                                        Order Ref: ORD-{1043 + orders.length}{" "}
-                                        &bull; {diningMode}
-                                    </span>
-                                    <h2 className="h3 fw-bold mb-0">
-                                        Total Due: ₱
-                                        {grandTotal.toLocaleString()}
-                                    </h2>
-                                </div>
-                                <button
-                                    type="button"
-                                    className="btn btn-sm btn-outline-dark"
-                                    onClick={() => setStep(3)}
-                                >
-                                    Back to Cart
-                                </button>
-                            </div>
-
-                            <div className="row g-3 mb-4">
-                                <div className="col-12 col-sm-6">
-                                    <div
-                                        role="button"
-                                        tabIndex={0}
-                                        className={`${styles.paymentMethodCard} ${
-                                            paymentMethod === "Cash"
-                                                ? styles.paymentMethodActive
-                                                : ""
-                                        }`}
-                                        onClick={() => {
-                                            setPaymentMethod("Cash");
-                                            setPaymentError("");
-                                        }}
-                                        onKeyDown={(e) =>
-                                            e.key === "Enter" &&
-                                            setPaymentMethod("Cash")
-                                        }
-                                    >
-                                        <div className="fw-bold mb-1">
-                                            <i className="fa-solid fa-money-bill-wave me-2 text-success"></i>
-                                            Cash Payment
-                                        </div>
-                                        <small className="text-muted">
-                                            Enter cash received and compute
-                                            customer change.
-                                        </small>
-                                    </div>
-                                </div>
-
-                                <div className="col-12 col-sm-6">
-                                    <div
-                                        role="button"
-                                        tabIndex={0}
-                                        className={`${styles.paymentMethodCard} ${
-                                            paymentMethod === "Online Payment"
-                                                ? styles.paymentMethodActive
-                                                : ""
-                                        }`}
-                                        onClick={() => {
-                                            setPaymentMethod("Online Payment");
-                                            setPaymentError("");
-                                        }}
-                                        onKeyDown={(e) =>
-                                            e.key === "Enter" &&
-                                            setPaymentMethod("Online Payment")
-                                        }
-                                    >
-                                        <div className="fw-bold mb-1">
-                                            <i className="fa-solid fa-qrcode me-2 text-primary"></i>
-                                            Online Payment
-                                        </div>
-                                        <small className="text-muted">
-                                            Accept GCash, Maya, QRPh, or
-                                            Debit/Credit Card.
-                                        </small>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {paymentError && (
-                                <div
-                                    className="alert py-2 px-3 small mb-3"
-                                    style={{
-                                        backgroundColor: "#fbe4e1",
-                                        borderColor: "var(--brand-danger)",
-                                        color: "#7a1f14",
-                                    }}
-                                >
-                                    {paymentError}
-                                </div>
-                            )}
-
-                            {paymentMethod === "Cash" ? (
-                                <div className="p-3 rounded-3 bg-white border">
-                                    <label className="form-label fw-bold">
-                                        Cash Received (₱)
-                                    </label>
-                                    <input
-                                        type="number"
-                                        className="form-control form-control-lg mb-2"
-                                        value={amountTendered}
-                                        min="0"
-                                        step="0.01"
-                                        onChange={(e) =>
-                                            setAmountTendered(e.target.value)
-                                        }
-                                        {...numericInputProps()}
-                                    />
-
-                                    <div className="d-flex flex-wrap gap-2 mb-3">
-                                        {[grandTotal, 200, 500, 1000].map(
-                                            (amt, idx) => (
-                                                <button
-                                                    key={`${amt}-${idx}`}
-                                                    type="button"
-                                                    className="btn btn-sm btn-outline-dark"
-                                                    onClick={() =>
-                                                        setAmountTendered(
-                                                            String(amt),
-                                                        )
-                                                    }
-                                                >
-                                                    {idx === 0
-                                                        ? `Exact (₱${amt})`
-                                                        : `₱${amt}`}
-                                                </button>
-                                            ),
-                                        )}
-                                    </div>
-
-                                    <div
-                                        className="p-3 rounded-3 mb-3 d-flex justify-content-between align-items-center"
-                                        style={{
-                                            backgroundColor: "var(--brand-bg)",
-                                        }}
-                                    >
-                                        <span className="fw-semibold">
-                                            Change Due:
-                                        </span>
-                                        <span className="fs-4 fw-bold text-success">
-                                            ₱{changeDue.toLocaleString()}
-                                        </span>
-                                    </div>
-
-                                    <button
-                                        type="button"
-                                        className={`${styles.btnPrimary} w-100`}
-                                        onClick={handleConfirmCashPayment}
-                                    >
-                                        <i className="fa-solid fa-circle-check me-2"></i>
-                                        Confirm Cash Payment
-                                    </button>
-                                </div>
-                            ) : (
-                                <div className="p-3 rounded-3 bg-white border">
-                                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                                        <div>
-                                            <div className="fw-bold">
-                                                Online Payment
-                                            </div>
-                                            <small className="text-muted">
-                                                Supports GCash, Maya, QRPh, Visa
-                                                &amp; Mastercard
-                                            </small>
-                                        </div>
-                                        <span className="badge bg-dark">
-                                            Status:{" "}
-                                            {getPaymentStatusLabel(onlinePaymentStatus)}
-                                        </span>
-                                    </div>
-
-                                    {onlinePaymentStatus === "Idle" && (
-                                        <button
-                                            type="button"
-                                            className={`${styles.btnPrimary} w-100`}
-                                            onClick={handleStartOnlinePayment}
-                                        >
-                                            <i className="fa-solid fa-credit-card me-2"></i>
-                                            Continue to Online Payment (₱
-                                            {grandTotal.toLocaleString()})
-                                        </button>
-                                    )}
-
-                                    {onlinePaymentStatus === "Pending" && (
-                                        <div className="text-center p-3 border rounded-3">
-                                            <div className="mb-2 fw-semibold">
-                                                Waiting for customer online
-                                                payment...
-                                            </div>
-                                            <p className="small text-muted mb-3">
-                                                Once the customer completes
-                                                payment on their phone, confirm
-                                                below.
-                                            </p>
-                                            <div className="d-flex flex-wrap justify-content-center gap-2">
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-success fw-bold"
-                                                    onClick={
-                                                        handleConfirmOnlinePayment
-                                                    }
-                                                >
-                                                    <i className="fa-solid fa-check me-1"></i>
-                                                    Confirm Payment Received
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-outline-danger"
-                                                    onClick={() =>
-                                                        setOnlinePaymentStatus(
-                                                            "Failed",
-                                                        )
-                                                    }
-                                                >
-                                                    Mark as Not Paid
-                                                </button>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {onlinePaymentStatus === "Failed" && (
-                                        <div className="alert alert-danger mb-0 d-flex justify-content-between align-items-center">
-                                            <span>
-                                                Online payment was not
-                                                completed.
-                                            </span>
-                                            <button
-                                                type="button"
-                                                className="btn btn-sm btn-danger"
-                                                onClick={handleStartOnlinePayment}
-                                            >
-                                                Retry Online Payment
-                                            </button>
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-                        </div>
-                    )}
-
-                    {step === 5 && completedOrder && (
-                        <div className={styles.panelCard}>
-                            <div
-                                className="p-3 rounded-3 mb-4 text-white"
-                                style={{
-                                    backgroundColor: "var(--brand-success)",
-                                }}
-                            >
-                                <div className="d-flex align-items-center gap-2 mb-1">
-                                    <i className="fa-solid fa-circle-check fs-4"></i>
-                                    <h2 className="h4 fw-bold mb-0">
-                                        Thank You! Order #{completedOrder.id}{" "}
-                                        Confirmed
-                                    </h2>
-                                </div>
-                                <p className="small mb-0 opacity-90">
-                                    Paid ₱
-                                    {completedOrder.total.toLocaleString()} via{" "}
-                                    {getPaymentMethodLabel(
-                                        completedOrder.paymentMethod,
-                                    )}
-                                    . Ingredients
-                                    were automatically deducted from stock.
-                                </p>
-                            </div>
-
-                            <form
-                                onSubmit={handleSendCustomerAlerts}
-                                className="mb-4"
-                            >
-                                <h3 className="h6 fw-bold mb-1">
-                                    Send Receipt &amp; Order Updates (Optional)
-                                </h3>
-                                <p className="small text-muted mb-3">
-                                    Enter customer contact details to send a
-                                    text message or email receipt.
-                                </p>
-
-                                <div className="mb-3">
-                                    <label className="form-label small fw-semibold">
-                                        Customer Name (Optional)
-                                    </label>
-                                    <input
-                                        type="text"
-                                        className="form-control"
-                                        placeholder="e.g. Juan Dela Cruz"
-                                        value={customerName}
-                                        onChange={(e) =>
-                                            setCustomerName(e.target.value)
-                                        }
-                                    />
-                                </div>
-
-                                <div className="row g-3 mb-3">
-                                    <div className="col-12 col-md-6">
-                                        <label className="form-label small fw-semibold">
-                                            Mobile Number (optional)
-                                        </label>
-                                        <input
-                                            type="tel"
-                                            className="form-control mb-1"
-                                            placeholder="e.g. 09171234567"
-                                            value={customerPhone}
-                                            onChange={(e) =>
-                                                setCustomerPhone(e.target.value)
-                                            }
-                                        />
-                                    </div>
-
-                                    <div className="col-12 col-md-6">
-                                        <label className="form-label small fw-semibold">
-                                            Email Address (optional)
-                                        </label>
-                                        <input
-                                            type="email"
-                                            className="form-control mb-1"
-                                            placeholder="e.g. customer@email.com"
-                                            value={customerEmail}
-                                            onChange={(e) =>
-                                                setCustomerEmail(e.target.value)
-                                            }
-                                        />
-                                        <div className="form-check">
-                                            <input
-                                                id="optEmail"
-                                                type="checkbox"
-                                                className="form-check-input"
-                                                checked={sendEmail}
-                                                onChange={(e) =>
-                                                    setSendEmail(
-                                                        e.target.checked,
-                                                    )
-                                                }
-                                            />
-                                            <label
-                                                htmlFor="optEmail"
-                                                className="form-check-label small"
-                                            >
-                                                Request an email when the order is ready
-                                            </label>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {alertFeedback && (
-                                    <div
-                                        className="alert py-2 px-3 small mb-3"
-                                        style={{
-                                            backgroundColor: "#e4eff5",
-                                            borderColor: "var(--brand-info)",
-                                        }}
-                                    >
-                                        <i className="fa-solid fa-paper-plane me-2"></i>
-                                        {alertFeedback}
-                                    </div>
-                                )}
-
-                                <div className="d-flex flex-wrap gap-2">
-                                    <button
-                                        type="submit"
-                                        className="btn btn-dark"
-                                    >
-                                        <i className="fa-solid fa-paper-plane me-2"></i>
-                                        Save Customer Details
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className={styles.btnPrimary}
-                                        onClick={resetForNextCustomer}
-                                    >
-                                        <i className="fa-solid fa-rotate-left me-2"></i>
-                                        Back to Welcome Screen
-                                    </button>
-                                </div>
-                            </form>
-                        </div>
-                    )}
-                </div>
-
-                <div className="col-12 col-xl-4" ref={incomingRef}>
-                    <div className={styles.panelCard}>
-                        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                            <div>
-                                <h2 className="h5 fw-bold mb-0">
-                                    <i className="fa-solid fa-bell text-warning me-2"></i>
-                                    Incoming Orders
-                                </h2>
-                                <small className="text-muted">
-                                    Live orders waiting for preparation
-                                </small>
-                            </div>
-
-                            <div className="d-flex align-items-center gap-2">
-                                <button
-                                    type="button"
-                                    className={`btn btn-sm ${
-                                        preferences.soundAlerts
-                                            ? "btn-dark"
-                                            : "btn-outline-secondary"
-                                    }`}
-                                    title="Toggle sound alert"
-                                    onClick={() =>
-                                        updatePreferences({
-                                            soundAlerts:
-                                                !preferences.soundAlerts,
-                                        })
-                                    }
-                                >
-                                    <i
-                                        className={`fa-solid ${
-                                            preferences.soundAlerts
-                                                ? "fa-volume-high"
-                                                : "fa-volume-xmark"
-                                        }`}
-                                    ></i>
-                                </button>
-                            </div>
-                        </div>
-
-                        <div className="d-flex flex-wrap gap-1 mb-3">
-                            {["All", "Preparing", "Ready", "Completed"].map(
-                                (tab) => (
-                                    <button
-                                        key={tab}
-                                        type="button"
-                                        className={`btn btn-sm ${
-                                            orderStatusFilter === tab
-                                                ? "btn-dark"
-                                                : "btn-outline-secondary"
-                                        }`}
-                                        onClick={() =>
-                                            setOrderStatusFilter(tab)
-                                        }
-                                    >
-                                        {tab}
-                                    </button>
-                                ),
-                            )}
-                        </div>
-
-                        <div className="d-flex flex-column gap-3">
-                            {filteredIncomingOrders.map((ord) => (
-                                <div key={ord.id} className={styles.orderCard}>
-                                    <div className="d-flex justify-content-between align-items-center mb-1">
-                                        <strong>{ord.id}</strong>
-                                        <span
-                                            className={`badge ${
-                                                ord.status === "Preparing"
-                                                    ? "bg-warning text-dark"
-                                                    : ord.status === "Ready"
-                                                      ? "bg-success"
-                                                      : "bg-secondary"
-                                            }`}
-                                        >
-                                            {ord.status}
-                                        </span>
-                                    </div>
-
-                                    <div className="small text-muted mb-2">
-                                        {ord.timeReceived} &bull;{" "}
-                                        {ord.diningMode} &bull;{" "}
-                                        {getPaymentMethodLabel(
-                                            ord.paymentMethod,
-                                        )}{" "}
-                                        (
-                                        {getPaymentStatusLabel(
-                                            ord.paymentStatus,
-                                        )}
-                                        )
-                                    </div>
-
-                                    <ul className="list-unstyled small mb-2 border-top pt-2">
-                                        {ord.items.map((it, idx) => (
-                                            <li key={idx} className="mb-1">
-                                                <strong>{it.qty}x</strong>{" "}
-                                                {it.name}
-                                                {it.notes && (
-                                                    <span className="text-muted">
-                                                        {" "}
-                                                        ({it.notes})
-                                                    </span>
-                                                )}
-                                            </li>
-                                        ))}
-                                    </ul>
-
-                                    {ord.paymentStatus === "Pending Payment" && (
-                                        <div className="border-top pt-2 mb-2">
-                                            {ord.paymentMethod === "Cash" && (
-                                                <label className="form-label small fw-semibold">
-                                                    Cash received (₱)
-                                                    <input
-                                                        type="number"
-                                                        min={ord.total}
-                                                        step="0.01"
-                                                        className="form-control form-control-sm mt-1"
-                                                        value={
-                                                            incomingCashReceived[
-                                                                ord.id
-                                                            ] || ""
-                                                        }
-                                                        onChange={(event) =>
-                                                            setIncomingCashReceived(
-                                                                (current) => ({
-                                                                    ...current,
-                                                                    [ord.id]:
-                                                                        event
-                                                                            .target
-                                                                            .value,
-                                                                }),
-                                                            )
-                                                        }
-                                                        {...numericInputProps()}
-                                                    />
-                                                </label>
-                                            )}
-                                            <button
-                                                type="button"
-                                                className="btn btn-sm btn-success w-100"
-                                                disabled={!ord.paymentId}
-                                                onClick={() =>
-                                                    handleConfirmIncomingPayment(
-                                                        ord,
-                                                    )
-                                                }
-                                            >
-                                                Confirm Payment Received
-                                            </button>
-                                        </div>
-                                    )}
-
-                                    <div className="d-flex justify-content-between align-items-center pt-2 border-top">
-                                        <span className="fw-bold">
-                                            ₱{ord.total}
-                                        </span>
-                                        {ord.status === "Preparing" && (
-                                            <button
-                                                type="button"
-                                                className="btn btn-sm btn-success"
-                                                onClick={() =>
-                                                    advanceOrderStatus(
-                                                        ord.id,
-                                                        "Ready",
-                                                    )
-                                                }
-                                            >
-                                                Mark Ready
-                                            </button>
-                                        )}
-                                        {ord.status === "Ready" && (
-                                            <button
-                                                type="button"
-                                                className="btn btn-sm btn-dark"
-                                                onClick={() =>
-                                                    advanceOrderStatus(
-                                                        ord.id,
-                                                        "Completed",
-                                                    )
-                                                }
-                                            >
-                                                Complete Order
-                                            </button>
-                                        )}
-                                        {ord.status === "Completed" && (
-                                            <span className="small text-muted">
-                                                Served
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
-                            ))}
-                            {incomingPaymentError && (
-                                <div className="alert alert-danger py-2 small">
-                                    {incomingPaymentError}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {customizingItem && (
-                <div className={styles.modalBackdrop}>
-                    <div className={styles.modalDialogBox}>
-                        <div className="d-flex justify-content-between align-items-center mb-2">
-                            <h3 className="h5 fw-bold mb-0">
-                                {customizingItem.name}
-                            </h3>
-                            <button
-                                type="button"
-                                className="btn-close"
-                                aria-label="Close"
-                                onClick={() => setCustomizingItem(null)}
-                            ></button>
-                        </div>
-                        <p className="small text-muted mb-3">
-                            {customizingItem.description}
-                        </p>
-
-                        <div className="mb-3">
-                            <label className="form-label small fw-bold">
-                                Quantity
+                                />
+                                <kbd>/</kbd>
                             </label>
-                            <div className="d-flex align-items-center gap-2">
-                                <button
-                                    type="button"
-                                    className="btn btn-sm btn-outline-dark"
-                                    onClick={() =>
-                                        setCustomQty((q) => Math.max(1, q - 1))
-                                    }
-                                >
-                                    -
-                                </button>
-                                <span className="fw-bold px-2">
-                                    {customQty}
-                                </span>
-                                <button
-                                    type="button"
-                                    className="btn btn-sm btn-outline-dark"
-                                    onClick={() =>
-                                        setCustomQty((q) =>
-                                            Math.min(
-                                                Math.max(
-                                                    1,
-                                                    customizingItem.servingsLeft -
-                                                        getCartQtyForMenu(
-                                                            customizingItem.id,
-                                                        ),
-                                                ),
-                                                q + 1,
-                                            ),
-                                        )
-                                    }
-                                >
-                                    +
-                                </button>
-                            </div>
-                        </div>
-
-                        <div className="mb-3">
-                            <label className="form-label small fw-bold">
-                                Add-Ons &amp; Preferences
-                            </label>
-                            <div className="d-flex flex-column gap-2">
-                                {ADD_ON_OPTIONS.map((opt) => (
-                                    <label
-                                        key={opt.id}
-                                        className="d-flex justify-content-between align-items-center p-2 border rounded bg-white small"
-                                        style={{ cursor: "pointer" }}
+                            <div className={styles.diningToggle}>
+                                {["Dine-In", "Take-Out"].map((mode) => (
+                                    <button
+                                        key={mode}
+                                        type="button"
+                                        className={
+                                            diningMode === mode
+                                                ? styles.activeDining
+                                                : ""
+                                        }
+                                        onClick={() => setDiningMode(mode)}
                                     >
-                                        <span>
-                                            <input
-                                                type="checkbox"
-                                                className="form-check-input me-2"
-                                                checked={selectedAddOns.includes(
-                                                    opt.id,
-                                                )}
-                                                onChange={() =>
-                                                    toggleAddOn(opt.id)
-                                                }
-                                            />
-                                            {opt.label}
-                                        </span>
-                                        <span className="fw-semibold">
-                                            {opt.price > 0
-                                                ? `+₱${opt.price}`
-                                                : "Free"}
-                                        </span>
-                                    </label>
+                                        <i
+                                            className={`fa-solid ${
+                                                mode === "Dine-In"
+                                                    ? "fa-utensils"
+                                                    : "fa-bag-shopping"
+                                            }`}
+                                        ></i>
+                                        {mode}
+                                    </button>
                                 ))}
                             </div>
                         </div>
 
-                        <div className="mb-3">
-                            <label className="form-label small fw-bold">
-                                Special Note
-                            </label>
-                            <input
-                                type="text"
-                                className="form-control"
-                                placeholder="e.g. Cut hotdog in half"
-                                value={customNote}
-                                onChange={(e) => setCustomNote(e.target.value)}
-                            />
+                        <div className={styles.categoryRail}>
+                            {categories.map((category) => (
+                                <button
+                                    key={category}
+                                    type="button"
+                                    className={
+                                        selectedCategory === category
+                                            ? styles.activeCategory
+                                            : ""
+                                    }
+                                    onClick={() =>
+                                        setSelectedCategory(category)
+                                    }
+                                >
+                                    {category}
+                                </button>
+                            ))}
                         </div>
 
+                        {loading && menuWithAvailability.length === 0 ? (
+                            <div className={styles.emptyPanel}>
+                                <i className="fa-solid fa-spinner fa-spin"></i>
+                                <strong>Loading the menu...</strong>
+                            </div>
+                        ) : filteredMenu.length ? (
+                            <div className={styles.productGrid}>
+                                {filteredMenu.map((item) => {
+                                    const inCart = quantityInCart(item.id);
+                                    const atLimit =
+                                        inCart >= item.servingsLeft;
+                                    return (
+                                        <article
+                                            key={item.id}
+                                            className={`${styles.productCard} ${
+                                                !item.available
+                                                    ? styles.unavailableCard
+                                                    : ""
+                                            }`}
+                                        >
+                                            <button
+                                                type="button"
+                                                className={styles.productMain}
+                                                disabled={
+                                                    !item.available || atLimit
+                                                }
+                                                onClick={() => addToCart(item)}
+                                            >
+                                                <span
+                                                    className={
+                                                        styles.productIcon
+                                                    }
+                                                >
+                                                    <i
+                                                        className={`fa-solid ${item.icon}`}
+                                                    ></i>
+                                                </span>
+                                                <span
+                                                    className={
+                                                        styles.productCopy
+                                                    }
+                                                >
+                                                    <small>{item.category}</small>
+                                                    <strong>{item.name}</strong>
+                                                    <span>
+                                                        {item.description}
+                                                    </span>
+                                                </span>
+                                            </button>
+                                            <div
+                                                className={styles.productFooter}
+                                            >
+                                                <div>
+                                                    <strong>
+                                                        {peso(item.price)}
+                                                    </strong>
+                                                    <small
+                                                        className={
+                                                            item.available
+                                                                ? styles.inStock
+                                                                : styles.outOfStock
+                                                        }
+                                                    >
+                                                        {item.available
+                                                            ? `${item.servingsLeft} left`
+                                                            : "Sold out"}
+                                                    </small>
+                                                </div>
+                                                <div
+                                                    className={
+                                                        styles.productActions
+                                                    }
+                                                >
+                                                    {inCart > 0 && (
+                                                        <span>
+                                                            {inCart} in order
+                                                        </span>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        aria-label={`Customize ${item.name}`}
+                                                        title="Customize item"
+                                                        disabled={
+                                                            !item.available ||
+                                                            atLimit
+                                                        }
+                                                        onClick={() =>
+                                                            openCustomizer(item)
+                                                        }
+                                                    >
+                                                        <i className="fa-solid fa-sliders"></i>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        aria-label={`Add ${item.name}`}
+                                                        disabled={
+                                                            !item.available ||
+                                                            atLimit
+                                                        }
+                                                        onClick={() =>
+                                                            addToCart(item)
+                                                        }
+                                                    >
+                                                        <i className="fa-solid fa-plus"></i>
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </article>
+                                    );
+                                })}
+                            </div>
+                        ) : (
+                            <div className={styles.emptyPanel}>
+                                <i className="fa-solid fa-magnifying-glass"></i>
+                                <strong>No menu items found</strong>
+                                <span>Try another category or search term.</span>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setSelectedCategory("All");
+                                        setSearchQuery("");
+                                    }}
+                                >
+                                    Clear filters
+                                </button>
+                            </div>
+                        )}
+                    </section>
+
+                    <aside className={styles.ticketPanel}>
+                        <div className={styles.ticketHeader}>
+                            <div>
+                                <span className={styles.eyebrow}>Current sale</span>
+                                <h2>Order ticket</h2>
+                            </div>
+                            <span className={styles.itemCount}>
+                                {cartItemCount}
+                            </span>
+                        </div>
+
+                        <div className={styles.ticketMode}>
+                            <i
+                                className={`fa-solid ${
+                                    diningMode === "Dine-In"
+                                        ? "fa-utensils"
+                                        : "fa-bag-shopping"
+                                }`}
+                            ></i>
+                            {diningMode}
+                            <span>Walk-in counter</span>
+                        </div>
+
+                        <div className={styles.ticketItems}>
+                            {cart.length ? (
+                                cart.map((item) => (
+                                    <article
+                                        key={item.lineId}
+                                        className={styles.ticketItem}
+                                    >
+                                        <div className={styles.ticketItemTop}>
+                                            <div>
+                                                <strong>{item.name}</strong>
+                                                <span>
+                                                    {peso(item.unitPrice)} each
+                                                </span>
+                                            </div>
+                                            <strong>
+                                                {peso(
+                                                    item.unitPrice *
+                                                        item.quantity,
+                                                )}
+                                            </strong>
+                                        </div>
+                                        {item.notes && (
+                                            <p>{item.notes}</p>
+                                        )}
+                                        <div className={styles.ticketItemBottom}>
+                                            <button
+                                                type="button"
+                                                aria-label={`Remove one ${item.name}`}
+                                                onClick={() =>
+                                                    updateQuantity(
+                                                        item.lineId,
+                                                        -1,
+                                                    )
+                                                }
+                                            >
+                                                <i className="fa-solid fa-minus"></i>
+                                            </button>
+                                            <strong>{item.quantity}</strong>
+                                            <button
+                                                type="button"
+                                                aria-label={`Add one ${item.name}`}
+                                                onClick={() =>
+                                                    updateQuantity(
+                                                        item.lineId,
+                                                        1,
+                                                    )
+                                                }
+                                            >
+                                                <i className="fa-solid fa-plus"></i>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className={styles.removeItem}
+                                                aria-label={`Remove ${item.name} from order`}
+                                                onClick={() =>
+                                                    setCart((current) =>
+                                                        current.filter(
+                                                            (row) =>
+                                                                row.lineId !==
+                                                                item.lineId,
+                                                        ),
+                                                    )
+                                                }
+                                            >
+                                                Remove
+                                            </button>
+                                        </div>
+                                    </article>
+                                ))
+                            ) : (
+                                <div className={styles.emptyTicket}>
+                                    <span>
+                                        <i className="fa-solid fa-receipt"></i>
+                                    </span>
+                                    <strong>Ticket is empty</strong>
+                                    <p>Tap a menu item to start this order.</p>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className={styles.ticketTotals}>
+                            <div>
+                                <span>Subtotal</span>
+                                <strong>{peso(cartTotal)}</strong>
+                            </div>
+                            <div className={styles.grandTotal}>
+                                <span>Total due</span>
+                                <strong>{peso(cartTotal)}</strong>
+                            </div>
+                            <button
+                                type="button"
+                                className={styles.chargeButton}
+                                disabled={!cart.length}
+                                onClick={openCheckout}
+                            >
+                                <span>Charge</span>
+                                <strong>{peso(cartTotal)}</strong>
+                                <i className="fa-solid fa-arrow-right"></i>
+                            </button>
+                            <button
+                                type="button"
+                                className={styles.clearButton}
+                                disabled={!cart.length}
+                                onClick={clearCart}
+                            >
+                                Clear order
+                            </button>
+                        </div>
+                    </aside>
+                </div>
+            ) : (
+                <section className={styles.queueWorkspace}>
+                    <div className={styles.queueSummary}>
+                        <article>
+                            <span>Needs payment</span>
+                            <strong>{paymentQueueCount}</strong>
+                            <small>Confirm before kitchen prep</small>
+                        </article>
+                        <article>
+                            <span>Preparing</span>
+                            <strong>{preparingCount}</strong>
+                            <small>Tickets in progress</small>
+                        </article>
+                        <article>
+                            <span>Ready</span>
+                            <strong>{readyCount}</strong>
+                            <small>Call customers for pickup</small>
+                        </article>
+                    </div>
+
+                    <div className={styles.queueToolbar}>
+                        <div className={styles.queueFilters}>
+                            {[
+                                "Active",
+                                "Needs payment",
+                                "Preparing",
+                                "Ready",
+                                "Completed",
+                            ].map((filter) => (
+                                <button
+                                    key={filter}
+                                    type="button"
+                                    className={
+                                        queueFilter === filter
+                                            ? styles.activeQueueFilter
+                                            : ""
+                                    }
+                                    onClick={() => setQueueFilter(filter)}
+                                >
+                                    {filter}
+                                </button>
+                            ))}
+                        </div>
                         <button
                             type="button"
-                            className={`${styles.btnPrimary} w-100`}
-                            onClick={confirmCustomizeAdd}
+                            className={styles.refreshButton}
+                            disabled={refreshing}
+                            onClick={refreshOrders}
                         >
-                            Confirm Add to Cart — ₱
-                            {(customUnitPrice * customQty).toLocaleString()}
+                            <i
+                                className={`fa-solid fa-rotate ${
+                                    refreshing ? "fa-spin" : ""
+                                }`}
+                            ></i>
+                            Refresh
                         </button>
                     </div>
+
+                    {queueError && (
+                        <div className={styles.errorBanner} role="alert">
+                            <i className="fa-solid fa-circle-exclamation"></i>
+                            <span>{queueError}</span>
+                            <button
+                                type="button"
+                                aria-label="Dismiss queue error"
+                                onClick={() => setQueueError("")}
+                            >
+                                <i className="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+                    )}
+
+                    {queueOrders.length ? (
+                        <div className={styles.orderGrid}>
+                            {queueOrders.map((order) => {
+                                const needsPayment =
+                                    order.paymentStatus === "Pending Payment";
+                                return (
+                                    <article
+                                        key={order.id}
+                                        className={styles.liveOrderCard}
+                                    >
+                                        <div className={styles.liveOrderHeader}>
+                                            <div>
+                                                <strong>{order.id}</strong>
+                                                <span>
+                                                    {order.timeReceived} ·{" "}
+                                                    {order.diningMode}
+                                                </span>
+                                            </div>
+                                            <OrderStatus
+                                                status={order.status}
+                                            />
+                                        </div>
+                                        <div className={styles.customerRow}>
+                                            <i className="fa-solid fa-user"></i>
+                                            <span>
+                                                {order.customerName ||
+                                                    "Walk-in Customer"}
+                                            </span>
+                                            <span>
+                                                {getPaymentMethodLabel(
+                                                    order.paymentMethod,
+                                                )}
+                                            </span>
+                                        </div>
+                                        <ul className={styles.orderItemList}>
+                                            {order.items.map((item, index) => (
+                                                <li
+                                                    key={`${order.id}-${index}`}
+                                                >
+                                                    <span>{item.qty}×</span>
+                                                    <div>
+                                                        <strong>
+                                                            {item.name}
+                                                        </strong>
+                                                        {item.notes && (
+                                                            <small>
+                                                                {item.notes}
+                                                            </small>
+                                                        )}
+                                                    </div>
+                                                </li>
+                                            ))}
+                                        </ul>
+
+                                        {needsPayment && (
+                                            <div className={styles.paymentQueue}>
+                                                {order.paymentMethod === "Cash" ? (
+                                                    <>
+                                                    <label>
+                                                        Cash received
+                                                        <div>
+                                                            <span>₱</span>
+                                                            <input
+                                                                type="number"
+                                                                min={order.total}
+                                                                step="0.01"
+                                                                inputMode="decimal"
+                                                                placeholder={String(
+                                                                    order.total,
+                                                                )}
+                                                                value={
+                                                                    incomingCashReceived[
+                                                                        order.id
+                                                                    ] || ""
+                                                                }
+                                                                onChange={(
+                                                                    event,
+                                                                ) =>
+                                                                    setIncomingCashReceived(
+                                                                        (
+                                                                            current,
+                                                                        ) => ({
+                                                                            ...current,
+                                                                            [order.id]:
+                                                                                event
+                                                                                    .target
+                                                                                    .value,
+                                                                        }),
+                                                                    )
+                                                                }
+                                                                {...numericInputProps()}
+                                                            />
+                                                        </div>
+                                                    </label>
+                                                    <button
+                                                        type="button"
+                                                        disabled={
+                                                            !order.paymentId ||
+                                                            busyOrderId === order.id
+                                                        }
+                                                        onClick={() =>
+                                                            handleIncomingPayment(
+                                                                order,
+                                                            )
+                                                        }
+                                                    >
+                                                        {busyOrderId === order.id
+                                                            ? "Confirming..."
+                                                            : "Confirm cash payment"}
+                                                    </button>
+                                                    </>
+                                                ) : (
+                                                    <div className={styles.onlineWait}>
+                                                        <span>
+                                                            <i className="fa-solid fa-shield-halved"></i>
+                                                            Waiting for HitPay
+                                                            confirmation
+                                                        </span>
+                                                        {order.checkoutUrl && (
+                                                            <a
+                                                                href={order.checkoutUrl}
+                                                                target="_blank"
+                                                                rel="noreferrer"
+                                                            >
+                                                                Open checkout
+                                                                <i className="fa-solid fa-arrow-up-right-from-square"></i>
+                                                            </a>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+
+                                        <div className={styles.liveOrderFooter}>
+                                            <strong>{peso(order.total)}</strong>
+                                            {order.status === "Preparing" && (
+                                                <button
+                                                    type="button"
+                                                    className={styles.readyButton}
+                                                    disabled={
+                                                        busyOrderId === order.id
+                                                    }
+                                                    onClick={() =>
+                                                        handleStatus(
+                                                            order,
+                                                            "Ready",
+                                                        )
+                                                    }
+                                                >
+                                                    {busyOrderId === order.id
+                                                        ? "Updating..."
+                                                        : "Mark ready"}
+                                                </button>
+                                            )}
+                                            {order.status === "Ready" && (
+                                                <button
+                                                    type="button"
+                                                    disabled={
+                                                        busyOrderId === order.id
+                                                    }
+                                                    onClick={() =>
+                                                        handleStatus(
+                                                            order,
+                                                            "Completed",
+                                                        )
+                                                    }
+                                                >
+                                                    {busyOrderId === order.id
+                                                        ? "Updating..."
+                                                        : "Complete pickup"}
+                                                </button>
+                                            )}
+                                            {needsPayment && (
+                                                <span>Awaiting payment</span>
+                                            )}
+                                        </div>
+                                    </article>
+                                );
+                            })}
+                        </div>
+                    ) : (
+                        <div className={styles.queueEmpty}>
+                            <i className="fa-solid fa-circle-check"></i>
+                            <strong>No orders in this view</strong>
+                            <span>
+                                New counter and kiosk orders will appear here
+                                automatically.
+                            </span>
+                        </div>
+                    )}
+                </section>
+            )}
+
+            {customizingItem && (
+                <div
+                    className={styles.modalBackdrop}
+                    role="presentation"
+                    onMouseDown={(event) => {
+                        if (event.target === event.currentTarget) {
+                            setCustomizingItem(null);
+                        }
+                    }}
+                >
+                    <section
+                        className={styles.modal}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="customize-title"
+                    >
+                        <div className={styles.modalHeader}>
+                            <div>
+                                <span className={styles.eyebrow}>Customize item</span>
+                                <h2 id="customize-title">
+                                    {customizingItem.name}
+                                </h2>
+                            </div>
+                            <button
+                                type="button"
+                                aria-label="Close customization"
+                                onClick={() => setCustomizingItem(null)}
+                            >
+                                <i className="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+                        <p className={styles.modalDescription}>
+                            {customizingItem.description}
+                        </p>
+                        <div className={styles.customizerRow}>
+                            <span>Quantity</span>
+                            <div className={styles.stepper}>
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        setCustomQty((quantity) =>
+                                            Math.max(1, quantity - 1),
+                                        )
+                                    }
+                                >
+                                    <i className="fa-solid fa-minus"></i>
+                                </button>
+                                <strong>{customQty}</strong>
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        setCustomQty((quantity) =>
+                                            Math.min(
+                                                Math.max(
+                                                    1,
+                                                    customizingItem.servingsLeft -
+                                                        quantityInCart(
+                                                            customizingItem.id,
+                                                        ),
+                                                ),
+                                                quantity + 1,
+                                            ),
+                                        )
+                                    }
+                                >
+                                    <i className="fa-solid fa-plus"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div className={styles.customizerSection}>
+                            <strong>Add-ons</strong>
+                            <div className={styles.addOnList}>
+                                {addOnOptions.map((option) => (
+                                    <label key={option.id}>
+                                        <input
+                                            type="checkbox"
+                                            checked={selectedAddOns.includes(
+                                                option.id,
+                                            )}
+                                            onChange={() =>
+                                                setSelectedAddOns((current) =>
+                                                    current.includes(option.id)
+                                                        ? current.filter(
+                                                              (id) =>
+                                                                  id !==
+                                                                  option.id,
+                                                          )
+                                                        : [
+                                                              ...current,
+                                                              option.id,
+                                                          ],
+                                                )
+                                            }
+                                        />
+                                        <span>{option.label}</span>
+                                        <strong>
+                                            {option.price
+                                                ? `+${peso(option.price)}`
+                                                : "Free"}
+                                        </strong>
+                                    </label>
+                                ))}
+                            </div>
+                        </div>
+                        <label className={styles.noteField}>
+                            <span>Special note</span>
+                            <input
+                                type="text"
+                                placeholder="No onions, cut in half..."
+                                value={customNote}
+                                onChange={(event) =>
+                                    setCustomNote(event.target.value)
+                                }
+                            />
+                        </label>
+                        <label className={styles.emailColumn}>
+                            <span>Email for receipt (optional)</span>
+                            <input
+                                type="email"
+                                autoComplete="email"
+                                placeholder="customer@example.com"
+                                disabled={
+                                    processingPayment ||
+                                    Boolean(pendingOnlinePayment)
+                                }
+                                value={customerEmail}
+                                onChange={(event) =>
+                                    setCustomerEmail(
+                                        event.target.value,
+                                    )
+                                }
+                            />
+                        </label>
+                        <button
+                            type="button"
+                            className={styles.modalPrimary}
+                            onClick={addCustomizedItem}
+                        >
+                            Add to ticket · {peso(customUnitPrice * customQty)}
+                        </button>
+                    </section>
+                </div>
+            )}
+
+            {checkoutOpen && (
+                <div className={styles.modalBackdrop}>
+                    <section
+                        className={`${styles.modal} ${styles.checkoutModal}`}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="checkout-title"
+                    >
+                        {completedOrder ? (
+                            <div className={styles.receiptSuccess}>
+                                <span>
+                                    <i className="fa-solid fa-check"></i>
+                                </span>
+                                <div className={styles.eyebrow}>Order paid</div>
+                                <h2 id="checkout-title">
+                                    {completedOrder.id}
+                                </h2>
+                                <p>
+                                    {peso(completedOrder.total)} received. The
+                                    order is now in the kitchen queue.
+                                </p>
+                                <div className={styles.receiptSummary}>
+                                    <span>{diningMode}</span>
+                                    <strong>
+                                        {cartItemCount}{" "}
+                                        {cartItemCount === 1 ? "item" : "items"}
+                                    </strong>
+                                    <span>
+                                        {getPaymentMethodLabel(paymentMethod)}
+                                    </span>
+                                </div>
+                                <button
+                                    type="button"
+                                    className={styles.modalPrimary}
+                                    onClick={finishOrder}
+                                >
+                                    Start next order
+                                </button>
+                            </div>
+                        ) : (
+                            <>
+                                <div className={styles.modalHeader}>
+                                    <div>
+                                        <span className={styles.eyebrow}>
+                                            Checkout
+                                        </span>
+                                        <h2 id="checkout-title">Collect payment</h2>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        aria-label="Close checkout"
+                                        disabled={
+                                            processingPayment ||
+                                            Boolean(pendingOnlinePayment)
+                                        }
+                                        onClick={closeCheckout}
+                                    >
+                                        <i className="fa-solid fa-xmark"></i>
+                                    </button>
+                                </div>
+                                <div className={styles.checkoutTotal}>
+                                    <span>{diningMode} · {cartItemCount} items</span>
+                                    <strong>{peso(cartTotal)}</strong>
+                                </div>
+
+                                <div className={styles.customerFields}>
+                                    <label>
+                                        <span>Customer name (optional)</span>
+                                        <input
+                                            type="text"
+                                            autoComplete="off"
+                                            placeholder="Walk-in customer"
+                                            disabled={
+                                                processingPayment ||
+                                                Boolean(pendingOnlinePayment)
+                                            }
+                                            value={customerName}
+                                            onChange={(event) =>
+                                                setCustomerName(
+                                                    event.target.value,
+                                                )
+                                            }
+                                        />
+                                    </label>
+                                    <label>
+                                        <span>Phone (optional)</span>
+                                        <input
+                                            type="tel"
+                                            autoComplete="off"
+                                            placeholder="09XXXXXXXXX"
+                                            disabled={
+                                                processingPayment ||
+                                                Boolean(pendingOnlinePayment)
+                                            }
+                                            value={customerPhone}
+                                            onChange={(event) =>
+                                                setCustomerPhone(
+                                                    event.target.value,
+                                                )
+                                            }
+                                        />
+                                    </label>
+                                </div>
+
+                                <div className={styles.paymentChoices}>
+                                    <button
+                                        type="button"
+                                        className={
+                                            paymentMethod === "Cash"
+                                                ? styles.selectedPayment
+                                                : ""
+                                        }
+                                        disabled={Boolean(pendingOnlinePayment)}
+                                        onClick={() => {
+                                            setPaymentMethod("Cash");
+                                            setPaymentError("");
+                                            if (!amountTendered) {
+                                                setAmountTendered(
+                                                    String(cartTotal),
+                                                );
+                                            }
+                                        }}
+                                    >
+                                        <i className="fa-solid fa-money-bill-wave"></i>
+                                        <span>
+                                            <strong>Cash</strong>
+                                            <small>Calculate change</small>
+                                        </span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={
+                                            paymentMethod === "Online Payment"
+                                                ? styles.selectedPayment
+                                                : ""
+                                        }
+                                        disabled={Boolean(pendingOnlinePayment)}
+                                        onClick={() => {
+                                            setPaymentMethod("Online Payment");
+                                            setPaymentError("");
+                                        }}
+                                    >
+                                        <i className="fa-solid fa-qrcode"></i>
+                                        <span>
+                                            <strong>Online</strong>
+                                            <small>QR Ph / e-wallet / card</small>
+                                        </span>
+                                    </button>
+                                </div>
+
+                                {paymentError && (
+                                    <div className={styles.errorBanner} role="alert">
+                                        <i className="fa-solid fa-circle-exclamation"></i>
+                                        <span>{paymentError}</span>
+                                    </div>
+                                )}
+
+                                {paymentMethod === "Cash" ? (
+                                    <div className={styles.cashPanel}>
+                                        <label>
+                                            <span>Cash received</span>
+                                            <div className={styles.moneyInput}>
+                                                <span>₱</span>
+                                                <input
+                                                    type="number"
+                                                    min={cartTotal}
+                                                    step="0.01"
+                                                    inputMode="decimal"
+                                                    autoFocus
+                                                    value={amountTendered}
+                                                    onChange={(event) =>
+                                                        setAmountTendered(
+                                                            event.target.value,
+                                                        )
+                                                    }
+                                                    {...numericInputProps()}
+                                                />
+                                            </div>
+                                        </label>
+                                        <div className={styles.quickCash}>
+                                            {[cartTotal, 200, 500, 1000].map(
+                                                (amount, index) => (
+                                                    <button
+                                                        key={`${amount}-${index}`}
+                                                        type="button"
+                                                        onClick={() =>
+                                                            setAmountTendered(
+                                                                String(amount),
+                                                            )
+                                                        }
+                                                    >
+                                                        {index === 0
+                                                            ? "Exact"
+                                                            : peso(amount)}
+                                                    </button>
+                                                ),
+                                            )}
+                                        </div>
+                                        <div className={styles.changeRow}>
+                                            <span>Change</span>
+                                            <strong>{peso(changeDue)}</strong>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            className={styles.modalPrimary}
+                                            disabled={processingPayment}
+                                            onClick={confirmCashPayment}
+                                        >
+                                            {processingPayment
+                                                ? "Processing..."
+                                                : `Confirm ${peso(cartTotal)}`}
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className={styles.onlinePanel}>
+                                        <div>
+                                            <i className="fa-solid fa-qrcode"></i>
+                                            <strong>
+                                                {pendingOnlinePayment
+                                                    ? "Payment request created"
+                                                    : "Collect online payment"}
+                                            </strong>
+                                            <p>
+                                                {pendingOnlinePayment
+                                                    ? `${pendingOnlinePayment.order.id} is pending. HitPay will confirm it securely and move it to Preparing automatically.`
+                                                    : "Create a secure payment request for the customer. The kitchen queue updates automatically after the webhook confirms payment."}
+                                            </p>
+                                        </div>
+                                        {pendingOnlinePayment ? (
+                                            <>
+                                                <a
+                                                    className={styles.modalPrimary}
+                                                    href={
+                                                        pendingOnlinePayment.order
+                                                            .checkoutUrl
+                                                    }
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                >
+                                                    Open secure checkout
+                                                    <i className="fa-solid fa-arrow-up-right-from-square"></i>
+                                                </a>
+                                                <button
+                                                    type="button"
+                                                    className={styles.parkButton}
+                                                    onClick={
+                                                        parkPendingOnlineOrder
+                                                    }
+                                                >
+                                                    Leave in live payment queue
+                                                </button>
+                                            </>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                className={styles.modalPrimary}
+                                                disabled={processingPayment}
+                                                onClick={createOnlinePayment}
+                                            >
+                                                {processingPayment
+                                                    ? "Creating secure payment..."
+                                                    : `Create payment request · ${peso(
+                                                          cartTotal,
+                                                      )}`}
+                                            </button>
+                                        )}
+                                    </div>
+                                )}
+                            </>
+                        )}
+                    </section>
                 </div>
             )}
         </div>

@@ -1,121 +1,284 @@
-import { useMemo, useRef, useState } from "react";
+import {
+    Fragment,
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import {
     getIngredientStatus,
     useEmployeeData,
 } from "../../context/EmployeeDataContext";
+import { parseInventoryScannerValue } from "../../lib/inventoryScanner";
 import { numericInputProps } from "../../lib/validation";
 import styles from "./EmployeeInventory.module.css";
 
+function RestockModal({ children, onClose }) {
+    return (
+        <div
+            className={styles.modalBackdrop}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="restock-modal-title"
+            onMouseDown={(event) => {
+                if (event.target === event.currentTarget) onClose();
+            }}
+        >
+            <div className={styles.modalCard}>
+                <div className={styles.modalHeader}>
+                    <div>
+                        <span className={styles.eyebrow}>New delivery</span>
+                        <h2 id="restock-modal-title">Restock inventory</h2>
+                    </div>
+                    <button
+                        type="button"
+                        className="btn-close"
+                        aria-label="Close restock modal"
+                        onClick={onClose}
+                    ></button>
+                </div>
+                {children}
+            </div>
+        </div>
+    );
+}
+
 export default function EmployeeInventory() {
-    const { ingredients, scanLogs, sampleBarcodes, logInventoryScan } =
-        useEmployeeData();
-
-    const codeInputRef = useRef(null);
-    const [scannedCode, setScannedCode] = useState("");
-    const [productName, setProductName] = useState("");
-    const [expirationDate, setExpirationDate] = useState("");
-    const [quantity, setQuantity] = useState("10");
-    const [scanMessage, setScanMessage] = useState("");
-    const [scanError, setScanError] = useState(false);
-
+    const {
+        ingredients,
+        scanLogs,
+        sampleBarcodes,
+        adjustIngredientStock,
+    } = useEmployeeData();
     const [searchTerm, setSearchTerm] = useState("");
     const [statusFilter, setStatusFilter] = useState("All");
+    const [expandedItems, setExpandedItems] = useState(() => new Set());
+    const [modalOpen, setModalOpen] = useState(false);
+    const [selectedItem, setSelectedItem] = useState(null);
+    const [stockSearch, setStockSearch] = useState("");
+    const [scanValue, setScanValue] = useState("");
+    const [quantity, setQuantity] = useState("");
+    const [expirationDate, setExpirationDate] = useState("");
+    const [reason, setReason] = useState("");
+    const [feedback, setFeedback] = useState(null);
+    const [saving, setSaving] = useState(false);
+    const [lastRestockedId, setLastRestockedId] = useState(null);
+    const scanInputRef = useRef(null);
+    const productNameByCode = useMemo(
+        () =>
+            new Map(
+                sampleBarcodes.map((sample) => [
+                    sample.code.toUpperCase(),
+                    sample.productName,
+                ]),
+            ),
+        [sampleBarcodes],
+    );
 
-    const applyScannedPayload = (rawInput) => {
-        const clean = String(rawInput || "").trim();
-        if (!clean) return;
-
-        // Support QR format: CODE|YYYY-MM-DD|QTY or plain SKU
-        const parts = clean.split("|");
-        const lookupCode = parts[0].trim().toUpperCase();
-        const matched = sampleBarcodes.find(
-            (item) => item.code.toUpperCase() === lookupCode,
-        );
-        const matchedIngredient = ingredients.find(
-            (ing) => ing.sku.toUpperCase() === lookupCode,
-        );
-
-        setScannedCode(lookupCode);
-
-        if (matched) {
-            setProductName(matched.productName);
-            setExpirationDate(parts[1] || matched.defaultExpiration);
-            setQuantity(parts[2] || String(matched.defaultQty));
-            setScanMessage(
-                `Scanned ${matched.productName}. Check details and save.`,
+    const displayProductName = useCallback(
+        (item) => {
+            const name = item.name.trim();
+            if (name && name.toUpperCase() !== item.sku.toUpperCase()) {
+                return name;
+            }
+            return (
+                productNameByCode.get(item.sku.toUpperCase()) ||
+                name ||
+                item.sku
             );
-        } else if (matchedIngredient) {
-            setProductName(matchedIngredient.name);
-            setExpirationDate(parts[1] || matchedIngredient.expirationDate);
-            setQuantity(parts[2] || "10");
-            setScanMessage(
-                `Scanned ${matchedIngredient.name}. Check details and save.`,
+        },
+        [productNameByCode],
+    );
+
+    useEffect(() => {
+        if (!modalOpen) return undefined;
+        scanInputRef.current?.focus();
+        const handleKeyDown = (event) => {
+            if (event.key === "Escape" && !saving) setModalOpen(false);
+        };
+        document.addEventListener("keydown", handleKeyDown);
+        return () => document.removeEventListener("keydown", handleKeyDown);
+    }, [modalOpen, saving]);
+
+    useEffect(() => {
+        if (!feedback) return undefined;
+        const timer = window.setTimeout(() => setFeedback(null), 4000);
+        return () => window.clearTimeout(timer);
+    }, [feedback]);
+
+    useEffect(() => {
+        if (!lastRestockedId) return undefined;
+        const timer = window.setTimeout(() => setLastRestockedId(null), 1800);
+        return () => window.clearTimeout(timer);
+    }, [lastRestockedId]);
+
+    const inventorySummary = useMemo(
+        () =>
+            ingredients.reduce(
+                (summary, item) => {
+                    const status = getIngredientStatus(item);
+                    summary[status] += 1;
+                    return summary;
+                },
+                {
+                    "In Stock": 0,
+                    "Low Stock": 0,
+                    "Out of Stock": 0,
+                    "Expiring Soon": 0,
+                },
+            ),
+        [ingredients],
+    );
+
+    const filteredIngredients = useMemo(() => {
+        const query = searchTerm.trim().toLowerCase();
+        return ingredients.filter((item) => {
+            const status = getIngredientStatus(item);
+            return (
+                (statusFilter === "All" || status === statusFilter) &&
+                (!query ||
+                        displayProductName(item)
+                            .toLowerCase()
+                            .includes(query) ||
+                    item.sku.toLowerCase().includes(query))
             );
-        } else {
-            setScanMessage(
-                "Barcode read. Enter the product name and expiration date below.",
-            );
-        }
+        });
+    }, [displayProductName, ingredients, searchTerm, statusFilter]);
+
+    const stockMatches = useMemo(() => {
+        const query = stockSearch.trim().toLowerCase();
+        return ingredients
+            .filter(
+                (item) =>
+                    !query ||
+                    displayProductName(item).toLowerCase().includes(query) ||
+                    item.sku.toLowerCase().includes(query),
+            )
+            .slice(0, 8);
+    }, [displayProductName, ingredients, stockSearch]);
+
+    const closeModal = () => {
+        if (saving) return;
+        setModalOpen(false);
+        setSelectedItem(null);
+        setStockSearch("");
+        setScanValue("");
+        setQuantity("");
+        setExpirationDate("");
+        setReason("");
     };
 
-    const handleCodeKeyDown = (e) => {
-        if (e.key === "Enter") {
-            e.preventDefault();
-            applyScannedPayload(scannedCode);
-        }
+    const openRestock = (item = null) => {
+        setSelectedItem(item);
+        setStockSearch(item ? displayProductName(item) : "");
+        setScanValue("");
+        setQuantity("");
+        setExpirationDate("");
+        setReason("");
+        setModalOpen(true);
     };
 
-    const handleSaveInventory = async (e) => {
-        e.preventDefault();
-        if (!productName.trim()) {
-            setScanMessage("Please enter or scan a product name first.");
-            setScanError(true);
+    const selectItem = (item) => {
+        setSelectedItem(item);
+        setStockSearch(displayProductName(item));
+        setScanValue("");
+        setFeedback(null);
+        window.setTimeout(() => scanInputRef.current?.focus(), 0);
+    };
+
+    const captureScan = (rawValue = scanValue) => {
+        const parsed = parseInventoryScannerValue(rawValue);
+        if (!parsed.sku) {
+            setFeedback({ type: "error", text: "The scanner did not read a product code." });
+            return;
+        }
+        if (parsed.invalidDate || parsed.invalidQuantity) {
+            setFeedback({
+                type: "error",
+                text: "Use QR format CODE|YYYY-MM-DD|quantity with a valid date and quantity.",
+            });
             return;
         }
 
-        setScanError(false);
-        try {
-            await logInventoryScan({
-                code: scannedCode,
-                productName: productName.trim(),
-                expirationDate,
-                quantity,
+        const found = ingredients.find(
+            (item) => item.sku.toUpperCase() === parsed.sku,
+        );
+        if (!found) {
+            setSelectedItem(null);
+            setStockSearch(parsed.sku);
+            setFeedback({
+                type: "error",
+                text: `No inventory item uses ${parsed.sku}. Search for the correct product or ask an admin to create it.`,
             });
-            setScanMessage(
-                `Added ${quantity} ${productName.trim()} to store inventory.`,
-            );
-            setScannedCode("");
-            setProductName("");
-            setExpirationDate("");
-            setQuantity("10");
-            codeInputRef.current?.focus();
+            return;
+        }
+
+        setSelectedItem(found);
+        setStockSearch(displayProductName(found));
+        setScanValue("");
+        if (parsed.expirationDate) setExpirationDate(parsed.expirationDate);
+        if (parsed.quantity) setQuantity(String(parsed.quantity));
+        setFeedback({
+            type: "success",
+            text: `Matched ${displayProductName(found)}. Review the batch details before saving.`,
+        });
+    };
+
+    const handleRestock = async (event) => {
+        event.preventDefault();
+        if (!selectedItem) {
+            setFeedback({
+                type: "error",
+                text: "Scan or select an inventory item first.",
+            });
+            return;
+        }
+        const stockQuantity = Number(quantity);
+        if (!Number.isFinite(stockQuantity) || stockQuantity <= 0) {
+            setFeedback({
+                type: "error",
+                text: "Stock quantity must be greater than zero.",
+            });
+            return;
+        }
+
+        setSaving(true);
+        setFeedback(null);
+        try {
+            await adjustIngredientStock({
+                ingredientId: selectedItem.id,
+                delta: stockQuantity,
+                reason: reason.trim() || "Stock received",
+                expirationDate,
+            });
+            const restockedName = displayProductName(selectedItem);
+            setLastRestockedId(selectedItem.id);
+            setExpandedItems((current) => {
+                const next = new Set(current);
+                next.add(selectedItem.id);
+                return next;
+            });
+            closeModal();
+            setFeedback({
+                type: "success",
+                text: `Added ${stockQuantity} ${selectedItem.unit} to ${restockedName}.`,
+            });
         } catch (error) {
-            setScanMessage(error.message);
-            setScanError(true);
+            setFeedback({ type: "error", text: error.message });
+        } finally {
+            setSaving(false);
         }
     };
 
-    const handleClearScan = () => {
-        setScannedCode("");
-        setProductName("");
-        setExpirationDate("");
-        setQuantity("10");
-        setScanMessage("");
-        setScanError(false);
-        codeInputRef.current?.focus();
-    };
-
-    const filteredIngredients = useMemo(() => {
-        return ingredients.filter((item) => {
-            const status = getIngredientStatus(item);
-            const matchesStatus =
-                statusFilter === "All" || status === statusFilter;
-            const matchesQuery =
-                item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                item.sku.toLowerCase().includes(searchTerm.toLowerCase());
-            return matchesStatus && matchesQuery;
+    const toggleExpanded = (itemId) => {
+        setExpandedItems((current) => {
+            const next = new Set(current);
+            if (next.has(itemId)) next.delete(itemId);
+            else next.add(itemId);
+            return next;
         });
-    }, [ingredients, searchTerm, statusFilter]);
+    };
 
     const getBadgeClass = (status) => {
         if (status === "Out of Stock") return styles.badgeOutStock;
@@ -125,260 +288,103 @@ export default function EmployeeInventory() {
     };
 
     return (
-        <div>
-            <div className="mb-3">
-                <h1 className={styles.pageTitle}>STORE INVENTORY</h1>
-                <p className="text-muted small mb-0">
-                    Add deliveries and monitor ingredient stock. Scan a product
-                    code or enter item details manually.
-                </p>
+        <div className={styles.pageShell}>
+            <div className={styles.pageHeader}>
+                <div>
+                    <span className={styles.eyebrow}>Stock control</span>
+                    <h1 className={styles.pageTitle}>Store inventory</h1>
+                    <p className="text-muted small mb-0">
+                        Scan a delivery, review the batch, and keep stock levels
+                        accurate.
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    className={styles.restockButton}
+                    onClick={() => openRestock()}
+                >
+                    <i className="fa-solid fa-plus"></i>
+                    Restock item
+                </button>
             </div>
 
-            <div
-                className={`${styles.scannerBanner} mb-4 d-flex flex-wrap justify-content-between align-items-center gap-3`}
-            >
-                <div className="d-flex align-items-center gap-3">
-                    <i className="fa-solid fa-box-open fs-4"></i>
+            <div className={styles.summaryGrid} aria-label="Inventory summary">
+                {[
+                    ["In Stock", "Healthy", "fa-box"],
+                    ["Low Stock", "Needs attention", "fa-triangle-exclamation"],
+                    ["Out of Stock", "Unavailable", "fa-box-open"],
+                    ["Expiring Soon", "Use first", "fa-hourglass-half"],
+                ].map(([status, label, icon], index) => (
+                    <button
+                        key={status}
+                        type="button"
+                        className={`${styles.summaryCard} ${styles[`summary${index}`]}`}
+                        onClick={() => setStatusFilter(status)}
+                        aria-pressed={statusFilter === status}
+                    >
+                        <span className={styles.summaryIcon}>
+                            <i className={`fa-solid ${icon}`}></i>
+                        </span>
+                        <span>
+                            <strong>{inventorySummary[status]}</strong>
+                            <small>{status}</small>
+                        </span>
+                        <em>{label}</em>
+                    </button>
+                ))}
+            </div>
+
+            {feedback && !modalOpen && (
+                <div
+                    className={`${styles.toast} ${
+                        feedback.type === "error" ? styles.toastError : ""
+                    }`}
+                    role={feedback.type === "error" ? "alert" : "status"}
+                >
+                    <i
+                        className={`fa-solid ${
+                            feedback.type === "error"
+                                ? "fa-circle-exclamation"
+                                : "fa-circle-check"
+                        }`}
+                    ></i>
+                    <span>{feedback.text}</span>
+                    <button
+                        type="button"
+                        aria-label="Dismiss notification"
+                        onClick={() => setFeedback(null)}
+                    >
+                        <i className="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+            )}
+
+            <div className={`${styles.panelCard} ${styles.inventoryPanel}`}>
+                <div className={styles.inventoryToolbar}>
                     <div>
-                        <div className="fw-bold">
-                            Update Inventory
-                        </div>
-                        <small className="opacity-75">
-                            Scan a product code or choose a sample item to
-                            quickly fill in its details.
-                        </small>
+                        <h2>Current stock</h2>
+                        <p>{filteredIngredients.length} inventory items shown</p>
                     </div>
-                </div>
-
-                <div className="d-flex flex-wrap gap-2">
-                    {sampleBarcodes.slice(0, 3).map((sample) => (
-                        <button
-                            key={sample.code}
-                            type="button"
-                            className="btn btn-sm btn-outline-light"
-                            onClick={() => applyScannedPayload(sample.code)}
-                        >
-                            Sample: {sample.productName}
-                        </button>
-                    ))}
-                </div>
-            </div>
-
-            <div className="row g-4 mb-4">
-                <div className="col-12 col-lg-5">
-                    <div className={styles.panelCard}>
-                        <h2 className="h5 fw-bold mb-1">Scan-to-Log Stock</h2>
-                        <p className="small text-muted mb-3">
-                            Fields fill automatically when a code is scanned, or
-                            you can type manually.
-                        </p>
-
-                        {scanMessage && (
-                            <div
-                                className={`alert py-2 px-3 small mb-3 ${
-                                    scanError ? "alert-danger" : ""
-                                }`}
-                                style={{
-                                    backgroundColor: scanError
-                                        ? "#fbe4e1"
-                                        : "#dfeee4",
-                                    borderColor: scanError
-                                        ? "var(--brand-danger)"
-                                        : "var(--brand-success)",
-                                }}
-                            >
-                                <i
-                                    className={`fa-solid ${
-                                        scanError
-                                            ? "fa-circle-exclamation text-danger"
-                                            : "fa-circle-check text-success"
-                                    } me-2`}
-                                ></i>
-                                {scanMessage}
-                            </div>
-                        )}
-
-                        <form onSubmit={handleSaveInventory}>
-                            <div className="mb-3">
-                                <label className="form-label small fw-bold">
-                                    Scanned Barcode / QR Code
-                                </label>
-                                <div className="input-group">
-                                    <input
-                                        ref={codeInputRef}
-                                        type="text"
-                                        className="form-control"
-                                        placeholder="Scan code or type e.g. TBH-BAC-01"
-                                        value={scannedCode}
-                                        onChange={(e) =>
-                                            setScannedCode(e.target.value)
-                                        }
-                                        onKeyDown={handleCodeKeyDown}
-                                    />
-                                    <button
-                                        type="button"
-                                        className="btn btn-dark"
-                                        onClick={() =>
-                                            applyScannedPayload(scannedCode)
-                                        }
-                                    >
-                                        Lookup
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div className="mb-3">
-                                <label className="form-label small fw-bold">
-                                    Product Name
-                                </label>
-                                <input
-                                    type="text"
-                                    className="form-control"
-                                    placeholder="e.g. Crispy Bacon Strips"
-                                    value={productName}
-                                    onChange={(e) =>
-                                        setProductName(e.target.value)
-                                    }
-                                    required
-                                />
-                            </div>
-
-                            <div className="row g-2 mb-3">
-                                <div className="col-12 col-sm-7">
-                                    <label className="form-label small fw-bold">
-                                        Expiration Date
-                                    </label>
-                                    <input
-                                        type="date"
-                                        className="form-control"
-                                        value={expirationDate}
-                                        onChange={(e) =>
-                                            setExpirationDate(e.target.value)
-                                        }
-                                    />
-                                </div>
-                                <div className="col-12 col-sm-5">
-                                    <label className="form-label small fw-bold">
-                                        Quantity
-                                    </label>
-                                    <input
-                                        type="number"
-                                        className="form-control"
-                                        min="1"
-                                        value={quantity}
-                                        onChange={(e) =>
-                                            setQuantity(e.target.value)
-                                        }
-                                        {...numericInputProps()}
-                                        required
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="d-flex flex-wrap gap-2">
-                                <button
-                                    type="submit"
-                                    className={`${styles.btnPrimary} flex-grow-1`}
-                                >
-                                    <i className="fa-solid fa-floppy-disk me-2"></i>
-                                    Save to Inventory
-                                </button>
-                                <button
-                                    type="button"
-                                    className="btn btn-outline-dark"
-                                    onClick={handleClearScan}
-                                >
-                                    Clear / Scan Next
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-
-                <div className="col-12 col-lg-7">
-                    <div className={`${styles.panelCard} h-100`}>
-                        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                            <div>
-                                <h2 className="h5 fw-bold mb-0">
-                                    Recent Scans Log
-                                </h2>
-                                <small className="text-muted">
-                                    Items scanned and added during this shift
-                                </small>
-                            </div>
-                            <span className="badge bg-dark">
-                                {scanLogs.length} scans
-                            </span>
-                        </div>
-
-                        <div className="table-responsive">
-                            <table className="table table-sm align-middle mb-0">
-                                <thead>
-                                    <tr>
-                                        <th>Time</th>
-                                        <th>Product Name</th>
-                                        <th>Qty Added</th>
-                                        <th>Expiration</th>
-                                        <th>Status</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {scanLogs.map((log) => (
-                                        <tr key={log.id}>
-                                            <td className="small text-muted">
-                                                {log.timestamp}
-                                            </td>
-                                            <td>
-                                                <div className="fw-semibold small">
-                                                    {log.productName}
-                                                </div>
-                                                <small className="text-muted">
-                                                    {log.code}
-                                                </small>
-                                            </td>
-                                            <td className="fw-bold text-success">
-                                                +{log.quantity}
-                                            </td>
-                                            <td className="small">
-                                                {log.expirationDate}
-                                            </td>
-                                            <td>
-                                                <span className="badge bg-success">
-                                                    {log.status}
-                                                </span>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div className={styles.panelCard}>
-                <div className="row g-2 align-items-center mb-3">
-                    <div className="col-12 col-md-4">
-                        <h2 className="h5 fw-bold mb-0">
-                            Current Ingredient Stock
-                        </h2>
-                    </div>
-                    <div className="col-12 col-md-4">
-                        <input
-                            type="text"
-                            className="form-control form-control-sm"
-                            placeholder="Search ingredient or barcode..."
-                            value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
-                        />
-                    </div>
-                    <div className="col-12 col-md-4">
+                    <div className={styles.filters}>
+                        <label className={styles.searchField}>
+                            <i className="fa-solid fa-magnifying-glass"></i>
+                            <input
+                                type="search"
+                                placeholder="Search name or SKU"
+                                value={searchTerm}
+                                onChange={(event) =>
+                                    setSearchTerm(event.target.value)
+                                }
+                            />
+                        </label>
                         <select
-                            className="form-select form-select-sm"
                             value={statusFilter}
-                            onChange={(e) => setStatusFilter(e.target.value)}
+                            onChange={(event) =>
+                                setStatusFilter(event.target.value)
+                            }
+                            aria-label="Filter inventory status"
                         >
-                            <option value="All">All Stock Statuses</option>
+                            <option value="All">All statuses</option>
                             <option value="In Stock">In Stock</option>
                             <option value="Low Stock">Low Stock</option>
                             <option value="Out of Stock">Out of Stock</option>
@@ -388,50 +394,424 @@ export default function EmployeeInventory() {
                 </div>
 
                 <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0 bg-white">
+                    <table className={`table align-middle mb-0 ${styles.inventoryTable}`}>
                         <thead>
                             <tr>
-                                <th>Product Name</th>
-                                <th>Code / SKU</th>
-                                <th>Current Stock</th>
-                                <th>Expiration Date</th>
+                                <th>Product / batch</th>
+                                <th>SKU</th>
+                                <th>Stock</th>
+                                <th>Next expiration</th>
                                 <th>Status</th>
+                                <th aria-label="Actions"></th>
                             </tr>
                         </thead>
                         <tbody>
                             {filteredIngredients.map((item) => {
                                 const status = getIngredientStatus(item);
+                                const batches = item.batches || [];
+                                const expanded = expandedItems.has(item.id);
                                 return (
-                                    <tr key={item.id}>
-                                        <td className="fw-semibold">
-                                            {item.name}
-                                        </td>
-                                        <td className="small text-muted">
-                                            {item.sku}
-                                        </td>
-                                        <td>
-                                            <strong>{item.quantity}</strong>{" "}
-                                            {item.unit}
-                                        </td>
-                                        <td className="small">
-                                            {item.expirationDate}
-                                        </td>
-                                        <td>
-                                            <span
-                                                className={`${styles.statusBadge} ${getBadgeClass(
-                                                    status,
-                                                )}`}
-                                            >
-                                                {status}
-                                            </span>
-                                        </td>
-                                    </tr>
+                                    <Fragment key={item.id}>
+                                        <tr
+                                            className={`${styles.parentRow} ${
+                                                lastRestockedId === item.id
+                                                    ? styles.restockedRow
+                                                    : ""
+                                            }`}
+                                        >
+                                            <td>
+                                                <button
+                                                    type="button"
+                                                    className={styles.expandButton}
+                                                    onClick={() =>
+                                                        toggleExpanded(item.id)
+                                                    }
+                                                    aria-expanded={expanded}
+                                                    disabled={batches.length === 0}
+                                                >
+                                                    <i
+                                                        className={`fa-solid fa-chevron-${
+                                                            expanded
+                                                                ? "down"
+                                                                : "right"
+                                                        }`}
+                                                    ></i>
+                                                    <span>
+                                                        <strong>
+                                                            {displayProductName(
+                                                                item,
+                                                            )}
+                                                        </strong>
+                                                        <small>
+                                                            {batches.length} active{" "}
+                                                            {batches.length === 1
+                                                                ? "batch"
+                                                                : "batches"}
+                                                        </small>
+                                                    </span>
+                                                </button>
+                                            </td>
+                                            <td className={styles.sku}>
+                                                {item.sku}
+                                            </td>
+                                            <td>
+                                                <strong>{item.quantity}</strong>{" "}
+                                                <small>{item.unit}</small>
+                                                <span className={styles.threshold}>
+                                                    Alert at{" "}
+                                                    {item.lowStockThreshold}
+                                                </span>
+                                            </td>
+                                            <td className={styles.expiration}>
+                                                {item.expirationDate ||
+                                                    "No active batch"}
+                                            </td>
+                                            <td>
+                                                <span
+                                                    className={`${styles.statusBadge} ${getBadgeClass(
+                                                        status,
+                                                    )}`}
+                                                >
+                                                    {status}
+                                                </span>
+                                            </td>
+                                            <td>
+                                                <button
+                                                    type="button"
+                                                    className={styles.rowAction}
+                                                    onClick={() =>
+                                                        openRestock(item)
+                                                    }
+                                                >
+                                                    <i className="fa-solid fa-plus"></i>
+                                                    Restock
+                                                </button>
+                                            </td>
+                                        </tr>
+                                        {expanded &&
+                                            batches.map((batch, index) => (
+                                                <tr
+                                                    key={batch.id}
+                                                    className={styles.batchRow}
+                                                >
+                                                    <td>
+                                                        <span
+                                                            className={
+                                                                styles.batchMarker
+                                                            }
+                                                        ></span>
+                                                        Batch {index + 1}
+                                                        <small>
+                                                            {batch.batchCode}
+                                                        </small>
+                                                    </td>
+                                                    <td>{item.sku}</td>
+                                                    <td>
+                                                        {batch.quantity} {item.unit}
+                                                    </td>
+                                                    <td>
+                                                        {batch.expirationDate ||
+                                                            "No expiration"}
+                                                    </td>
+                                                    <td>
+                                                        <span
+                                                            className={
+                                                                styles.activeBatch
+                                                            }
+                                                        >
+                                                            Active batch
+                                                        </span>
+                                                    </td>
+                                                    <td></td>
+                                                </tr>
+                                            ))}
+                                    </Fragment>
                                 );
                             })}
+                            {filteredIngredients.length === 0 && (
+                                <tr>
+                                    <td
+                                        colSpan="6"
+                                        className={styles.emptyState}
+                                    >
+                                        <i className="fa-solid fa-box-open"></i>
+                                        No inventory items match this filter.
+                                    </td>
+                                </tr>
+                            )}
                         </tbody>
                     </table>
                 </div>
             </div>
+
+            <div className={styles.panelCard}>
+                <div className={styles.sectionHeading}>
+                    <div>
+                        <span className={styles.eyebrow}>Activity</span>
+                        <h2>Recent stock movements</h2>
+                    </div>
+                    <span className={styles.countPill}>
+                        {scanLogs.length} updates
+                    </span>
+                </div>
+                <div className="table-responsive">
+                    <table className={`table table-sm mb-0 ${styles.logTable}`}>
+                        <thead>
+                            <tr>
+                                <th>Time</th>
+                                <th>Product</th>
+                                <th>Change</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {scanLogs.slice(0, 10).map((log) => (
+                                <tr key={log.id}>
+                                    <td>{log.timestamp}</td>
+                                    <td>
+                                        <strong>{log.productName}</strong>
+                                        <small>{log.code.replaceAll("_", " ")}</small>
+                                    </td>
+                                    <td className={styles.quantityAdded}>
+                                        +{log.quantity}
+                                    </td>
+                                    <td>
+                                        <span className={styles.savedBadge}>
+                                            <i className="fa-solid fa-check"></i>
+                                            Saved
+                                        </span>
+                                    </td>
+                                </tr>
+                            ))}
+                            {scanLogs.length === 0 && (
+                                <tr>
+                                    <td colSpan="4" className={styles.emptyState}>
+                                        No positive stock movements yet.
+                                    </td>
+                                </tr>
+                            )}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            {modalOpen && (
+                <RestockModal onClose={closeModal}>
+                    {feedback && (
+                        <div
+                            className={`${styles.modalFeedback} ${
+                                feedback.type === "error"
+                                    ? styles.modalFeedbackError
+                                    : ""
+                            }`}
+                            role={feedback.type === "error" ? "alert" : "status"}
+                        >
+                            <i
+                                className={`fa-solid ${
+                                    feedback.type === "error"
+                                        ? "fa-circle-exclamation"
+                                        : "fa-circle-check"
+                                }`}
+                            ></i>
+                            {feedback.text}
+                        </div>
+                    )}
+                    <form onSubmit={handleRestock}>
+                        <div className={styles.scanBox}>
+                            <div className={styles.scanHeading}>
+                                <span>
+                                    <i className="fa-solid fa-barcode"></i>
+                                </span>
+                                <div>
+                                    <strong>Scanner ready</strong>
+                                    <small>
+                                        Scan an exact SKU or
+                                        SKU|YYYY-MM-DD|quantity
+                                    </small>
+                                </div>
+                                <span className={styles.liveDot}>Live</span>
+                            </div>
+                            <div className="input-group">
+                                <input
+                                    ref={scanInputRef}
+                                    type="text"
+                                    className="form-control"
+                                    value={scanValue}
+                                    onChange={(event) =>
+                                        setScanValue(event.target.value)
+                                    }
+                                    onKeyDown={(event) => {
+                                        if (event.key === "Enter") {
+                                            event.preventDefault();
+                                            captureScan(event.currentTarget.value);
+                                        }
+                                    }}
+                                    placeholder="Scan barcode or QR code"
+                                    autoComplete="off"
+                                />
+                                <button
+                                    type="button"
+                                    className="btn btn-dark"
+                                    onClick={() =>
+                                        captureScan(scanInputRef.current?.value)
+                                    }
+                                >
+                                    Capture
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className={styles.formSection}>
+                            <label className="form-label" htmlFor="stock-search">
+                                Inventory item
+                            </label>
+                            <div className={styles.productSearch}>
+                                <input
+                                    id="stock-search"
+                                    type="search"
+                                    className="form-control"
+                                    value={stockSearch}
+                                    onChange={(event) => {
+                                        setStockSearch(event.target.value);
+                                        setSelectedItem(null);
+                                    }}
+                                    placeholder="Search product name or barcode"
+                                />
+                                {!selectedItem && stockMatches.length > 0 && (
+                                    <div className={styles.productResults}>
+                                        {stockMatches.map((item) => (
+                                            <button
+                                                key={item.id}
+                                                type="button"
+                                                onClick={() => selectItem(item)}
+                                            >
+                                                <span>
+                                                    <strong>
+                                                        {displayProductName(item)}
+                                                    </strong>
+                                                    <small>{item.sku}</small>
+                                                </span>
+                                                <span>
+                                                    {item.quantity} {item.unit}
+                                                </span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                            {selectedItem && (
+                                <div className={styles.selectedProduct}>
+                                    <span>
+                                        <i className="fa-solid fa-circle-check"></i>
+                                    </span>
+                                    <div>
+                                        <strong>
+                                            {displayProductName(selectedItem)}
+                                        </strong>
+                                        <small>
+                                            {selectedItem.sku} · Current stock{" "}
+                                            {selectedItem.quantity}{" "}
+                                            {selectedItem.unit}
+                                        </small>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setSelectedItem(null);
+                                            setStockSearch("");
+                                        }}
+                                    >
+                                        Change
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="row g-3">
+                            <div className="col-12 col-sm-6">
+                                <label className="form-label">
+                                    Quantity received
+                                </label>
+                                <div className={styles.quantityField}>
+                                    <input
+                                        type="number"
+                                        className="form-control"
+                                        min="0.001"
+                                        step="0.001"
+                                        value={quantity}
+                                        onChange={(event) =>
+                                            setQuantity(event.target.value)
+                                        }
+                                        {...numericInputProps()}
+                                        required
+                                    />
+                                    {selectedItem && (
+                                        <span>{selectedItem.unit}</span>
+                                    )}
+                                </div>
+                            </div>
+                            <div className="col-12 col-sm-6">
+                                <label className="form-label">
+                                    Expiration date{" "}
+                                    <small className="text-muted">(optional)</small>
+                                </label>
+                                <input
+                                    type="date"
+                                    className="form-control"
+                                    value={expirationDate}
+                                    onChange={(event) =>
+                                        setExpirationDate(event.target.value)
+                                    }
+                                />
+                            </div>
+                            <div className="col-12">
+                                <label className="form-label">Reason / note</label>
+                                <input
+                                    type="text"
+                                    className="form-control"
+                                    maxLength={300}
+                                    value={reason}
+                                    onChange={(event) =>
+                                        setReason(event.target.value)
+                                    }
+                                    placeholder="Delivery, supplier top-up, stock correction..."
+                                />
+                            </div>
+                        </div>
+
+                        <div className={styles.modalActions}>
+                            <button
+                                type="button"
+                                className="btn btn-outline-dark"
+                                onClick={closeModal}
+                                disabled={saving}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                className={styles.saveButton}
+                                disabled={saving}
+                            >
+                                {saving ? (
+                                    <>
+                                        <span
+                                            className="spinner-border spinner-border-sm"
+                                            aria-hidden="true"
+                                        ></span>
+                                        Saving batch...
+                                    </>
+                                ) : (
+                                    <>
+                                        <i className="fa-solid fa-boxes-stacked"></i>
+                                        Add stock batch
+                                    </>
+                                )}
+                            </button>
+                        </div>
+                    </form>
+                </RestockModal>
+            )}
         </div>
     );
 }

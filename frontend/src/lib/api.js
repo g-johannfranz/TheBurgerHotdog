@@ -4,6 +4,17 @@ export const AUTH_STORAGE_KEY = "tbh_frontend_session";
 
 let refreshRequest = null;
 
+// Shapes the /auth/login and /auth/refresh responses into the stored session.
+export function toSession(result) {
+    return {
+        accessToken: result.accessToken,
+        refreshToken: result.refreshToken,
+        expiresAt: result.expiresAt,
+        profile: result.profile,
+        face: result.face,
+    };
+}
+
 function readSession() {
     try {
         const saved = localStorage.getItem(AUTH_STORAGE_KEY);
@@ -63,6 +74,13 @@ async function request(path, { token, method = "GET", body, retry = true } = {})
     if (response.status === 204) return null;
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
+        // The server expired this sign-in's face check; send the user back to verify.
+        if (result.code === "FACE_VERIFICATION_REQUIRED" && storedSession) {
+            saveSession({
+                ...storedSession,
+                face: { ...storedSession.face, required: true, verified: false },
+            });
+        }
         const error = new Error(result.error || "The request could not be completed.");
         error.status = response.status;
         error.code = result.code || "REQUEST_FAILED";
@@ -80,12 +98,7 @@ async function refreshSession(session) {
             retry: false,
         })
             .then((result) => {
-                const nextSession = {
-                    accessToken: result.accessToken,
-                    refreshToken: result.refreshToken,
-                    expiresAt: result.expiresAt,
-                    profile: result.profile,
-                };
+                const nextSession = toSession(result);
                 saveSession(nextSession);
                 return nextSession;
             })

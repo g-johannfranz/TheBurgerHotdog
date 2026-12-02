@@ -13,13 +13,6 @@ export const MENU_CATEGORIES = [
     "Drinks and Add-Ons",
 ];
 
-export const ADD_ON_OPTIONS = [
-    { id: "NO-ONIONS", label: "No Onions", price: 0 },
-    { id: "EXTRA-KETCHUP", label: "Extra Ketchup", price: 0 },
-    { id: "EXTRA-CHEESE", label: "Extra Cheese Slice", price: 20 },
-    { id: "SPICY-SAUCE", label: "Spicy House Sauce", price: 15 },
-];
-
 export const SAMPLE_BARCODES = [
     {
         code: "TBH-BAC-01",

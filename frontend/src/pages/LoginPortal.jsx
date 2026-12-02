@@ -1,15 +1,57 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
+import FaceCapture from "../components/FaceCapture";
 import { useAuth } from "../context/AuthContext";
-import { isValidEmail, passwordError } from "../lib/validation";
+import { isValidEmail } from "../lib/validation";
 import styles from "./LoginPortal.module.css";
 
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_SECONDS = 60;
 
+function FaceStep({ profile, face, onVerify, onEnroll, onCancel }) {
+    const enrolling = !face?.enrolled;
+    return (
+        <div className={styles.loginWrapper}>
+            <main className="d-flex flex-column align-items-center justify-content-center flex-grow-1 w-100 px-3 py-4">
+                <section className={styles.loginCard}>
+                    <h3 className={styles.cardTitle}>
+                        {enrolling ? "Set Up Face ID" : "Face Verification"}
+                    </h3>
+                    <p className={`${styles.cardSubtitle} mb-3`}>
+                        {enrolling
+                            ? `${profile.full_name}, register your face once. You will use it every time you sign in.`
+                            : `${profile.full_name}, confirm it is you to continue.`}
+                    </p>
+                    <FaceCapture
+                        actionLabel={enrolling ? "Register my face" : "Verify my face"}
+                        onCapture={enrolling ? onEnroll : onVerify}
+                    />
+                    <button
+                        type="button"
+                        className="btn btn-link btn-sm w-100 mt-2"
+                        onClick={onCancel}
+                    >
+                        Use a different account
+                    </button>
+                </section>
+            </main>
+        </div>
+    );
+}
+
 export default function LoginPortal() {
     const navigate = useNavigate();
-    const { signIn, session, profile, loading } = useAuth();
+    const {
+        signIn,
+        signOut,
+        session,
+        profile,
+        face,
+        accessGranted,
+        verifyFace,
+        enrollFace,
+        loading,
+    } = useAuth();
     const [role, setRole] = useState("employee");
     const [identifier, setIdentifier] = useState("");
     const [password, setPassword] = useState("");
@@ -29,7 +71,7 @@ export default function LoginPortal() {
         return () => window.clearInterval(timer);
     }, [lockoutSeconds]);
 
-    if (!loading && session && profile) {
+    if (!loading && session && profile && accessGranted) {
         return (
             <Navigate
                 to={
@@ -42,16 +84,23 @@ export default function LoginPortal() {
         );
     }
 
+    if (!loading && session && profile) {
+        return (
+            <FaceStep
+                profile={profile}
+                face={face}
+                onVerify={verifyFace}
+                onEnroll={enrollFace}
+                onCancel={() => signOut().catch(() => {})}
+            />
+        );
+    }
+
     const handleSubmit = async (event) => {
         event.preventDefault();
         if (lockoutSeconds > 0 || submitting) return;
         if (identifier.includes("@") && !isValidEmail(identifier)) {
             setErrorMessage("Enter a valid email address.");
-            return;
-        }
-        const passwordIssue = passwordError(password);
-        if (passwordIssue) {
-            setErrorMessage(passwordIssue);
             return;
         }
 
@@ -60,12 +109,16 @@ export default function LoginPortal() {
         try {
             const result = await signIn(role, identifier.trim(), password);
             setFailedAttempts(0);
-            navigate(
-                result.profile.role === "admin"
-                    ? "/admin/dashboard"
-                    : "/employee/dashboard",
-                { replace: true },
-            );
+            const faceCheckPending =
+                result.face?.required && !result.face?.verified;
+            if (!faceCheckPending) {
+                navigate(
+                    result.profile.role === "admin"
+                        ? "/admin/dashboard"
+                        : "/employee/dashboard",
+                    { replace: true },
+                );
+            }
         } catch (error) {
             const nextAttempts = failedAttempts + 1;
             setFailedAttempts(nextAttempts);
@@ -214,7 +267,6 @@ export default function LoginPortal() {
                                         setPassword(event.target.value)
                                     }
                                     autoComplete="current-password"
-                                    minLength={12}
                                     maxLength={128}
                                     required
                                     disabled={lockoutSeconds > 0 || submitting}
@@ -237,10 +289,6 @@ export default function LoginPortal() {
                                     ></i>
                                 </button>
                             </div>
-                            <small className="text-muted">
-                                Use at least 12 characters with uppercase,
-                                lowercase, a number, and a symbol.
-                            </small>
                         </div>
 
                         <div className="small text-muted mb-3">
@@ -264,8 +312,9 @@ export default function LoginPortal() {
                     <div className={styles.infoAlert}>
                         <i className="fa-solid fa-shield-halved mt-1"></i>
                         <p className="m-0">
-                            Staff access is verified by the server. Admin ID and
-                            face checks are optional and currently skipped.
+                            Staff access is verified by the server. Admins, and
+                            any staff with an enrolled face, complete a face
+                            check after signing in.
                         </p>
                     </div>
                 </section>

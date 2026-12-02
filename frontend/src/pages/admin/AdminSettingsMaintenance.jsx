@@ -7,7 +7,9 @@ import {
 } from "../../lib/validation";
 import styles from "./AdminSettingsMaintenance.module.css";
 
-export default function AdminSettingsMaintenance() {
+export default function AdminSettingsMaintenance({
+    section = "system",
+}) {
     const {
         ingredients,
         menuWithStock,
@@ -19,7 +21,9 @@ export default function AdminSettingsMaintenance() {
         updateIntegration,
     } = useAdminData();
 
-    const [activeTab, setActiveTab] = useState("recipes");
+    const [activeTab, setActiveTab] = useState(
+        section === "catalog" ? "recipes" : "integrations",
+    );
     const [statusBanner, setStatusBanner] = useState("");
     const [errorMessage, setErrorMessage] = useState("");
 
@@ -61,6 +65,20 @@ export default function AdminSettingsMaintenance() {
             menuWithStock[0],
         [menuWithStock, selectedMenuId],
     );
+    const recipesReady = menuWithStock.filter(
+        (item) => item.recipe?.length > 0,
+    ).length;
+    const activeMenuCount = menuWithStock.filter((item) => item.active).length;
+    const catalogTabs =
+        section === "catalog"
+            ? [
+                  { id: "recipes", label: "Ingredient Recipes" },
+                  { id: "menu", label: "Menu & Prices" },
+              ]
+            : [
+                  { id: "integrations", label: "Payments & Alerts" },
+                  { id: "maintenance", label: "Maintenance & Backup" },
+              ];
 
     const handleAddRecipeIngredient = async (e) => {
         e.preventDefault();
@@ -177,23 +195,54 @@ export default function AdminSettingsMaintenance() {
     return (
         <div>
             <div className="mb-3">
-                <h1 className={styles.pageTitle}>SETTINGS &amp; MAINTENANCE</h1>
+                <h1 className={styles.pageTitle}>
+                    {section === "catalog"
+                        ? "MENU & RECIPES"
+                        : "SYSTEM & MAINTENANCE"}
+                </h1>
                 <p className="text-muted small mb-0">
-                    Set menu ingredient recipes, update prices, check payment
-                    &amp; alert connections, and test store tools.
+                    {section === "catalog"
+                        ? "Manage menu availability, pricing, and the exact ingredients deducted from stock."
+                        : "Control payment and alert settings, open inventory tools, and download a store backup."}
                 </p>
             </div>
 
-            <div className={`${styles.tabBar} mb-4`}>
-                {[
-                    { id: "recipes", label: "1. Menu Recipes (Auto-Stock)" },
-                    { id: "menu", label: "2. Menu & Prices" },
-                    { id: "integrations", label: "3. Payments & Alerts" },
-                    { id: "maintenance", label: "4. Devices & Backup" },
-                ].map((tab) => (
+            {section === "catalog" && (
+                <div className={styles.summaryGrid}>
+                    <div className={styles.summaryCard}>
+                        <span>Menu Items</span>
+                        <strong>{menuWithStock.length}</strong>
+                    </div>
+                    <div className={styles.summaryCard}>
+                        <span>Active on Menu</span>
+                        <strong>{activeMenuCount}</strong>
+                    </div>
+                    <div className={styles.summaryCard}>
+                        <span>Recipes Configured</span>
+                        <strong>{recipesReady}</strong>
+                    </div>
+                    <div className={styles.summaryCard}>
+                        <span>Recipes Needed</span>
+                        <strong>{menuWithStock.length - recipesReady}</strong>
+                    </div>
+                </div>
+            )}
+
+            <div
+                className={`${styles.tabBar} mb-4`}
+                role="tablist"
+                aria-label={
+                    section === "catalog"
+                        ? "Menu and recipe sections"
+                        : "System maintenance sections"
+                }
+            >
+                {catalogTabs.map((tab) => (
                     <button
                         key={tab.id}
                         type="button"
+                        role="tab"
+                        aria-selected={activeTab === tab.id}
                         className={`${styles.tabBtn} ${
                             activeTab === tab.id ? styles.tabBtnActive : ""
                         }`}

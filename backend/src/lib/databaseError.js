@@ -14,6 +14,13 @@ export function throwDatabaseError(error) {
     if (error.code === "23505") {
         throw new HttpError(409, "That record already exists.", "DUPLICATE_RECORD");
     }
+    if (error.code === "23503") {
+        throw new HttpError(
+            409,
+            "This record is linked to existing history and cannot be deleted.",
+            "RECORD_HAS_HISTORY",
+        );
+    }
     if (error.code === "P0002") {
         throw new HttpError(404, "The requested record was not found.", "NOT_FOUND");
     }

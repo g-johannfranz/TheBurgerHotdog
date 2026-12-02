@@ -21,14 +21,15 @@ import EmployeeOrdering from "./pages/employee/EmployeeOrdering";
 import CustomerKiosk from "./pages/employee/CustomerKiosk";
 import EmployeeDashboard from "./pages/employee/EmployeeDashboard";
 import EmployeeInventory from "./pages/employee/EmployeeInventory";
-import EmployeeTransactions from "./pages/employee/EmployeeTransactions";
 import EmployeeSettingsProfile from "./pages/employee/EmployeeSettingsProfile";
 
 import AdminDashboard from "./pages/admin/AdminDashboard";
 import AdminOrders from "./pages/admin/AdminOrders";
+import AdminTransactions from "./pages/admin/AdminTransactions";
 import AdminInventory from "./pages/admin/AdminInventory";
 import AdminManageUsers from "./pages/admin/AdminManageUsers";
 import AdminSettingsMaintenance from "./pages/admin/AdminSettingsMaintenance";
+import AdminMenuRecipes from "./pages/admin/AdminMenuRecipes";
 import AdminAuditLogs from "./pages/admin/AdminAuditLogs";
 
 class RouteErrorBoundary extends React.Component {
@@ -142,15 +143,22 @@ export default function App() {
                                 />
                                 <Route
                                     path="/employee/ordering"
-                                    element={<EmployeeOrdering />}
+                                    element={
+                                        <EmployeeOrdering key="register" />
+                                    }
+                                />
+                                <Route
+                                    path="/employee/live-orders"
+                                    element={
+                                        <EmployeeOrdering
+                                            key="live-orders"
+                                            initialWorkspace="queue"
+                                        />
+                                    }
                                 />
                                 <Route
                                     path="/employee/inventory"
                                     element={<EmployeeInventory />}
-                                />
-                                <Route
-                                    path="/employee/transactions"
-                                    element={<EmployeeTransactions />}
                                 />
                                 <Route
                                     path="/employee/settings-profile"
@@ -171,6 +179,10 @@ export default function App() {
                                 element={<AdminOrders />}
                             />
                             <Route
+                                path="/admin/transactions"
+                                element={<AdminTransactions />}
+                            />
+                            <Route
                                 path="/admin/inventory"
                                 element={<AdminInventory />}
                             />
@@ -181,6 +193,10 @@ export default function App() {
                             <Route
                                 path="/admin/settings-maintenance"
                                 element={<AdminSettingsMaintenance />}
+                            />
+                            <Route
+                                path="/admin/menu-recipes"
+                                element={<AdminMenuRecipes />}
                             />
                             <Route
                                 path="/admin/audit-logs"

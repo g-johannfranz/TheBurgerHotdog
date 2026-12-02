@@ -2,22 +2,32 @@ import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { writeAuditLog } from "../lib/audit.js";
 import { throwDatabaseError } from "../lib/databaseError.js";
+import { parseDescriptor } from "../lib/face.js";
+import { saveFaceTemplate } from "../lib/faceStore.js";
 import { HttpError } from "../lib/httpError.js";
 import {
+    buildStockMap,
+    mapRecipe,
+    servingsLeft,
+} from "../lib/menuAvailability.js";
+import {
     finiteNumber,
+    money,
     oneOf,
     optionalEmail,
+    optionalText,
     requiredEmail,
     requiredString,
     strongPassword,
+    uuid,
 } from "../lib/validation.js";
 import { authenticate, requireRole } from "../middleware/auth.js";
 import { supabase } from "../lib/supabase.js";
 
 const router = Router();
-const UUID_PATTERN =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const channels = ["payment", "email", "sms"];
+const USER_COLUMNS =
+    "id, employee_code, role, full_name, email, phone, station, is_active, last_login_at";
 
 router.use("/admin", authenticate, requireRole("admin"));
 router.use("/employee", authenticate, requireRole("employee", "admin"));
@@ -25,12 +35,15 @@ router.use("/employee", authenticate, requireRole("employee", "admin"));
 router.get("/admin/users", async (_request, response) => {
     const { data, error } = await supabase
         .from("profiles")
-        .select(
-            "id, employee_code, role, full_name, email, phone, station, is_active, last_login_at",
-        )
+        .select(`${USER_COLUMNS}, face_templates!face_templates_profile_id_fkey(enrolled_at)`)
         .order("full_name");
     if (error) throwDatabaseError(error);
-    response.json({ users: data });
+    response.json({
+        users: data.map(({ face_templates: face, ...user }) => ({
+            ...user,
+            face_enrolled_at: face?.enrolled_at || null,
+        })),
+    });
 });
 
 router.post("/admin/users", async (request, response) => {
@@ -39,10 +52,7 @@ router.post("/admin/users", async (request, response) => {
     });
     const email = requiredEmail(request.body?.email);
     const password = strongPassword(request.body?.password);
-    const phone =
-        typeof request.body?.phone === "string"
-            ? request.body.phone.trim().slice(0, 40)
-            : "";
+    const phone = optionalText(request.body?.phone, 40);
     const station = requiredString(
         request.body?.station || "Counter 1",
         "Assigned station",
@@ -76,9 +86,7 @@ router.post("/admin/users", async (request, response) => {
             is_active: true,
         })
         .eq("id", data.user.id)
-        .select(
-            "id, employee_code, role, full_name, email, phone, station, is_active, last_login_at",
-        )
+        .select(USER_COLUMNS)
         .single();
 
     if (profileError) {
@@ -103,10 +111,7 @@ router.post("/admin/users", async (request, response) => {
 });
 
 router.patch("/admin/users/:profileId", async (request, response) => {
-    const profileId = request.params.profileId;
-    if (!UUID_PATTERN.test(profileId)) {
-        throw new HttpError(400, "Account ID is invalid.", "INVALID_INPUT");
-    }
+    const profileId = uuid(request.params.profileId, "Account ID");
     const updates = {};
     if (request.body?.fullName !== undefined) {
         updates.full_name = requiredString(request.body.fullName, "Full name", {
@@ -117,10 +122,7 @@ router.patch("/admin/users/:profileId", async (request, response) => {
         updates.email = requiredEmail(request.body.email);
     }
     if (request.body?.phone !== undefined) {
-        updates.phone =
-            typeof request.body.phone === "string"
-                ? request.body.phone.trim().slice(0, 40) || null
-                : null;
+        updates.phone = optionalText(request.body.phone, 40) || null;
     }
     if (request.body?.station !== undefined) {
         updates.station = requiredString(request.body.station, "Station", {
@@ -163,9 +165,7 @@ router.patch("/admin/users/:profileId", async (request, response) => {
         .update(updates)
         .eq("id", profileId)
         .eq("role", "employee")
-        .select(
-            "id, employee_code, role, full_name, email, phone, station, is_active, last_login_at",
-        )
+        .select(USER_COLUMNS)
         .maybeSingle();
     if (error) {
         if (updates.email && previousEmail) {
@@ -196,11 +196,48 @@ router.patch("/admin/users/:profileId", async (request, response) => {
     response.json({ user: data });
 });
 
-router.put("/admin/users/:profileId/password", async (request, response) => {
-    const profileId = request.params.profileId;
-    if (!UUID_PATTERN.test(profileId)) {
-        throw new HttpError(400, "Account ID is invalid.", "INVALID_INPUT");
+router.delete("/admin/users/:profileId", async (request, response) => {
+    const profileId = uuid(request.params.profileId, "Account ID");
+    const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("id, full_name, email, role")
+        .eq("id", profileId)
+        .maybeSingle();
+    if (profileError) throwDatabaseError(profileError);
+    if (!profile) {
+        throw new HttpError(404, "Employee account was not found.", "NOT_FOUND");
     }
+    if (profile.role !== "employee") {
+        throw new HttpError(
+            409,
+            "Only Employee accounts can be deleted here.",
+            "INVALID_ACCOUNT_TYPE",
+        );
+    }
+
+    const { error } = await supabase.auth.admin.deleteUser(profileId);
+    if (error) {
+        console.error("Employee account deletion failed:", error.message);
+        throw new HttpError(
+            500,
+            "The employee account could not be deleted.",
+            "ACCOUNT_DELETE_FAILED",
+        );
+    }
+
+    await writeAuditLog({
+        actorProfileId: request.user.id,
+        actionType: "account.employee_deleted",
+        targetType: "profile",
+        targetId: profileId,
+        summary: `Employee account ${profile.full_name} deleted.`,
+        metadata: { email: profile.email },
+    });
+    response.status(204).end();
+});
+
+router.put("/admin/users/:profileId/password", async (request, response) => {
+    const profileId = uuid(request.params.profileId, "Account ID");
     const password = strongPassword(request.body?.password, "New password");
     const { data: profile, error: profileError } = await supabase
         .from("profiles")
@@ -229,13 +266,87 @@ router.get("/admin/auth-events", async (_request, response) => {
     const { data, error } = await supabase
         .from("auth_audit_events")
         .select(
-            "id, profile_id, attempted_role, event_type, occurred_at, profiles(full_name, email, employee_code)",
+            "id, profile_id, attempted_role, event_type, device_label, occurred_at, profiles(full_name, email, employee_code)",
         )
         .order("occurred_at", { ascending: false })
         .limit(100);
     if (error) throwDatabaseError(error);
     response.json({ events: data });
 });
+
+router.get("/admin/face-events", async (_request, response) => {
+    const { data, error } = await supabase
+        .from("admin_verification_events")
+        .select(
+            "id, admin_profile_id, verified_by, check_type, result, device_label, created_at, profiles!admin_verification_events_admin_profile_id_fkey(full_name, email, employee_code, role)",
+        )
+        .eq("check_type", "face_check")
+        .order("created_at", { ascending: false })
+        .limit(100);
+    if (error) throwDatabaseError(error);
+    response.json({ events: data });
+});
+
+// Enrolls or replaces the face of any staff account (Admins included).
+router.put("/admin/users/:profileId/face", async (request, response) => {
+    const profileId = uuid(request.params.profileId, "Account ID");
+    const descriptor = parseDescriptor(request.body?.descriptor);
+    const { data: profile, error } = await supabase
+        .from("profiles")
+        .select("id, full_name, role")
+        .eq("id", profileId)
+        .maybeSingle();
+    if (error) throwDatabaseError(error);
+    if (!profile) throw new HttpError(404, "Account was not found.", "NOT_FOUND");
+
+    await saveFaceTemplate({
+        profileId,
+        descriptor,
+        enrolledBy: request.user.id,
+    });
+    await writeAuditLog({
+        actorProfileId: request.user.id,
+        actionType: "face.enrolled",
+        targetType: "profile",
+        targetId: profileId,
+        summary: `Face enrolled for ${profile.full_name}.`,
+        metadata: { self: profileId === request.user.id },
+    });
+    response.status(204).end();
+});
+
+router.delete("/admin/users/:profileId/face", async (request, response) => {
+    const profileId = uuid(request.params.profileId, "Account ID");
+    if (profileId === request.user.id) {
+        throw new HttpError(
+            409,
+            "Ask another Admin to reset your face enrollment.",
+            "FORBIDDEN",
+        );
+    }
+    const { data, error } = await supabase
+        .from("face_templates")
+        .delete()
+        .eq("profile_id", profileId)
+        .select("profile_id, profiles!face_templates_profile_id_fkey(full_name)")
+        .maybeSingle();
+    if (error) throwDatabaseError(error);
+    if (!data) throw new HttpError(404, "No enrolled face was found.", "NOT_FOUND");
+
+    await supabase
+        .from("face_verification_sessions")
+        .delete()
+        .eq("profile_id", profileId);
+    await writeAuditLog({
+        actorProfileId: request.user.id,
+        actionType: "face.reset",
+        targetType: "profile",
+        targetId: profileId,
+        summary: `Face enrollment reset for ${data.profiles?.full_name || "account"}.`,
+    });
+    response.status(204).end();
+});
+
 
 router.get("/admin/notifications", async (_request, response) => {
     const { data, error } = await supabase
@@ -250,22 +361,91 @@ router.get("/admin/notifications", async (_request, response) => {
 });
 
 router.get("/admin/audit-logs", async (request, response) => {
-    const limit = Math.min(
-        finiteNumber(request.query.limit || 100, "Result limit", {
-            min: 1,
-            integer: true,
-        }),
-        500,
-    );
-    const { data, error } = await supabase
-        .from("admin_action_logs")
-        .select(
-            "id, actor_profile_id, action_type, target_type, target_id, summary, metadata, created_at, profiles(full_name, email, role, employee_code)",
+    const limit = finiteNumber(request.query.limit || 100, "Result limit", {
+        min: 1,
+        max: 500,
+        integer: true,
+    });
+    const [actionResult, authResult, faceResult] = await Promise.all([
+        supabase
+            .from("admin_action_logs")
+            .select(
+                "id, actor_profile_id, action_type, target_type, target_id, summary, metadata, severity, created_at, profiles!admin_action_logs_actor_profile_id_fkey(full_name, email, role, employee_code)",
+            )
+            .order("created_at", { ascending: false })
+            .limit(limit),
+        supabase
+            .from("auth_audit_events")
+            .select(
+                "id, profile_id, attempted_role, event_type, device_label, occurred_at, profiles(full_name, email, role, employee_code)",
+            )
+            .in("event_type", ["sign_in_failed", "account_locked"])
+            .order("occurred_at", { ascending: false })
+            .limit(limit),
+        supabase
+            .from("admin_verification_events")
+            .select(
+                "id, admin_profile_id, result, device_label, created_at, profiles!admin_verification_events_admin_profile_id_fkey(full_name, email, role, employee_code)",
+            )
+            .eq("check_type", "face_check")
+            .eq("result", "failed")
+            .order("created_at", { ascending: false })
+            .limit(limit),
+    ]);
+    if (actionResult.error) throwDatabaseError(actionResult.error);
+    if (authResult.error) throwDatabaseError(authResult.error);
+    if (faceResult.error) throwDatabaseError(faceResult.error);
+
+    const actionLogs = (actionResult.data || []).map((log) => ({
+        ...log,
+        severity: log.severity || "info",
+        source: "action",
+    }));
+    const authLogs = (authResult.data || []).map((event) => ({
+        id: `auth-${event.id}`,
+        actor_profile_id: event.profile_id,
+        action_type:
+            event.event_type === "account_locked"
+                ? "auth.account_locked"
+                : "auth.sign_in_failed",
+        target_type: "profile",
+        target_id: event.profile_id,
+        summary:
+            event.event_type === "account_locked"
+                ? "Sign-in attempt rejected because the account is inactive."
+                : "A sign-in attempt failed.",
+        metadata: {
+            attemptedRole: event.attempted_role,
+            deviceLabel: event.device_label,
+        },
+        severity:
+            event.event_type === "account_locked" ? "critical" : "warning",
+        created_at: event.occurred_at,
+        profiles: event.profiles,
+        source: "security",
+    }));
+    const faceLogs = (faceResult.data || []).map((event) => ({
+        id: `face-${event.id}`,
+        actor_profile_id: event.admin_profile_id,
+        action_type: "face.verification_failed",
+        target_type: "profile",
+        target_id: event.admin_profile_id,
+        summary: "A face verification check failed.",
+        metadata: { deviceLabel: event.device_label },
+        severity: "warning",
+        created_at: event.created_at,
+        profiles: event.profiles,
+        source: "security",
+    }));
+
+    const logs = [...actionLogs, ...authLogs, ...faceLogs]
+        .sort(
+            (first, second) =>
+                new Date(second.created_at).getTime() -
+                new Date(first.created_at).getTime(),
         )
-        .order("created_at", { ascending: false })
-        .limit(limit);
-    if (error) throwDatabaseError(error);
-    response.json({ logs: data });
+        .slice(0, limit);
+    response.json({ logs });
 });
 
 router.get("/admin/menu-items", async (_request, response) => {
@@ -283,29 +463,11 @@ router.get("/admin/menu-items", async (_request, response) => {
     if (menuResult.error) throwDatabaseError(menuResult.error);
     if (stockResult.error) throwDatabaseError(stockResult.error);
 
-    const stockById = new Map(
-        stockResult.data.map((ingredient) => [
-            ingredient.id,
-            Number(ingredient.quantity_on_hand),
-        ]),
-    );
+    const stockById = buildStockMap(stockResult.data);
     response.json({
         menuItems: menuResult.data.map((row) => {
-            const recipe = (row.menu_recipes || []).map((entry) => ({
-                ingredientId: entry.ingredient_id,
-                qty: Number(entry.quantity_per_item),
-            }));
-            const servingsAvailable =
-                recipe.length > 0
-                    ? Math.min(
-                          ...recipe.map((entry) =>
-                              Math.floor(
-                                  (stockById.get(entry.ingredientId) || 0) /
-                                      entry.qty,
-                              ),
-                          ),
-                      )
-                    : 0;
+            const recipe = mapRecipe(row.menu_recipes);
+            const servingsAvailable = servingsLeft(recipe, stockById);
             return {
                 id: row.id,
                 code: row.menu_code,
@@ -331,11 +493,24 @@ router.post("/admin/menu-items", async (request, response) => {
     const categoryName = requiredString(request.body?.category, "Category", {
         maxLength: 80,
     });
-    const price = finiteNumber(request.body?.price, "Price", { min: 0.01 });
-    const description =
-        typeof request.body?.description === "string"
-            ? request.body.description.trim().slice(0, 500)
-            : "";
+    const active =
+        request.body?.active === undefined ? true : request.body.active;
+    if (typeof active !== "boolean") {
+        throw new HttpError(
+            400,
+            "Menu availability must be active or inactive.",
+            "INVALID_INPUT",
+        );
+    }
+    const price = money(request.body?.price, "Price", { min: 0 });
+    if (active && price <= 0) {
+        throw new HttpError(
+            400,
+            "Active menu items need a price greater than zero.",
+            "INVALID_INPUT",
+        );
+    }
+    const description = optionalText(request.body?.description, 500);
 
     let { data: category, error: categoryError } = await supabase
         .from("menu_categories")
@@ -362,7 +537,7 @@ router.post("/admin/menu-items", async (request, response) => {
             name,
             description,
             price,
-            is_active: true,
+            is_active: active,
         })
         .select("id, menu_code, name, description, price, is_active")
         .single();
@@ -379,10 +554,7 @@ router.post("/admin/menu-items", async (request, response) => {
 });
 
 router.patch("/admin/menu-items/:menuItemId", async (request, response) => {
-    const menuItemId = request.params.menuItemId;
-    if (!UUID_PATTERN.test(menuItemId)) {
-        throw new HttpError(400, "Menu item ID is invalid.", "INVALID_INPUT");
-    }
+    const menuItemId = uuid(request.params.menuItemId, "Menu item ID");
     const updates = {};
     if (request.body?.name !== undefined) {
         updates.name = requiredString(request.body.name, "Item name", {
@@ -390,13 +562,10 @@ router.patch("/admin/menu-items/:menuItemId", async (request, response) => {
         });
     }
     if (request.body?.description !== undefined) {
-        updates.description =
-            typeof request.body.description === "string"
-                ? request.body.description.trim().slice(0, 500)
-                : "";
+        updates.description = optionalText(request.body.description, 500);
     }
     if (request.body?.price !== undefined) {
-        updates.price = finiteNumber(request.body.price, "Price", { min: 0.01 });
+        updates.price = money(request.body.price, "Price");
     }
     if (request.body?.active !== undefined) {
         if (typeof request.body.active !== "boolean") {
@@ -406,6 +575,25 @@ router.patch("/admin/menu-items/:menuItemId", async (request, response) => {
     }
     if (!Object.keys(updates).length) {
         throw new HttpError(400, "Add at least one menu detail to update.", "INVALID_INPUT");
+    }
+
+    if (updates.is_active === true && updates.price === undefined) {
+        const { data: currentItem, error: currentItemError } = await supabase
+            .from("menu_items")
+            .select("id, price")
+            .eq("id", menuItemId)
+            .maybeSingle();
+        if (currentItemError) throwDatabaseError(currentItemError);
+        if (!currentItem) {
+            throw new HttpError(404, "Menu item was not found.", "NOT_FOUND");
+        }
+        if (Number(currentItem.price) <= 0) {
+            throw new HttpError(
+                400,
+                "Set a price greater than zero before publishing this menu item.",
+                "INVALID_INPUT",
+            );
+        }
     }
 
     const { data, error } = await supabase
@@ -428,28 +616,20 @@ router.patch("/admin/menu-items/:menuItemId", async (request, response) => {
 });
 
 router.put("/admin/menu-items/:menuItemId/recipe", async (request, response) => {
-    const menuItemId = request.params.menuItemId;
-    if (!UUID_PATTERN.test(menuItemId)) {
-        throw new HttpError(400, "Menu item ID is invalid.", "INVALID_INPUT");
-    }
+    const menuItemId = uuid(request.params.menuItemId, "Menu item ID");
     const recipe = request.body?.recipe;
     if (!Array.isArray(recipe) || recipe.length > 100) {
         throw new HttpError(400, "Add a valid list of recipe ingredients.", "INVALID_INPUT");
     }
-    const normalized = recipe.map((item) => {
-        const ingredientId = requiredString(item?.ingredientId, "Ingredient", {
-            maxLength: 64,
-        });
-        if (!UUID_PATTERN.test(ingredientId)) {
-            throw new HttpError(400, "An ingredient selection is invalid.", "INVALID_INPUT");
-        }
-        return {
-            ingredientId,
-            quantity: finiteNumber(item.quantity, "Recipe quantity", {
-                min: 0.001,
-            }),
-        };
-    });
+    const normalized = recipe.map((item) => ({
+        ingredientId: uuid(item?.ingredientId, "Ingredient"),
+        quantity: finiteNumber(item.quantity, "Recipe quantity", {
+            min: 0.001,
+        }),
+    }));
+    if (new Set(normalized.map((item) => item.ingredientId)).size !== normalized.length) {
+        throw new HttpError(400, "Each ingredient can only be listed once in a recipe.", "INVALID_INPUT");
+    }
     const { error } = await supabase.rpc("replace_menu_recipe", {
         p_menu_item_id: menuItemId,
         p_recipe: normalized,
