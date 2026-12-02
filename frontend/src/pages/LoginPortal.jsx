@@ -210,7 +210,7 @@ export default function LoginPortal() {
 
                     {errorMessage && (
                         <div
-                            className="alert py-2 px-3 mb-3 small"
+                            className="alert alert-danger py-2 px-3 mb-3 small"
                             role="alert"
                         >
                             <i className="fa-solid fa-circle-exclamation me-2"></i>

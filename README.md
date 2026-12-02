@@ -58,11 +58,19 @@ testing, then switch all three HitPay values to the live environment together.
 
 ```powershell
 cd frontend
+copy .env.example .env    # for local development
 npm install              # also copies the face-recognition models to public/models
 npm run dev              # http://localhost:5173
 npm run lint
 npm run build
 ```
+
+For Vercel, set `VITE_API_BASE_URL` to the Render API URL ending in `/api`
+(for example, `https://theburgerhotdog.onrender.com/api`) and redeploy the
+frontend. On Render, set `FRONTEND_ORIGIN` to the exact Vercel origin
+(`https://the-burgerhotdog.vercel.app`) so browser requests pass CORS. Vite
+environment variables are embedded during the Vercel build, so changing one
+requires a new deployment.
 
 ## Face ID
 
