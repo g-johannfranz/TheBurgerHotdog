@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import FaceCapture from "../../components/FaceCapture";
+import IdentityDocumentInput from "../../components/IdentityDocumentInput";
 import { useAdminData } from "../../context/AdminDataContext";
 import { useAuth } from "../../context/AuthContext";
 import { passwordError } from "../../lib/validation";
@@ -161,6 +162,7 @@ export default function AdminManageUsers() {
     const [resetTarget, setResetTarget] = useState(null);
     const [resetPassword, setResetPassword] = useState("");
     const [faceTarget, setFaceTarget] = useState(null);
+    const [identityImage, setIdentityImage] = useState("");
     const [statusTarget, setStatusTarget] = useState(null);
     const [deleteTarget, setDeleteTarget] = useState(null);
     const [deleteConfirmation, setDeleteConfirmation] = useState("");
@@ -358,10 +360,13 @@ export default function AdminManageUsers() {
         }
     };
 
-    const handleFaceCapture = async (descriptor) => {
-        await enrollFace(faceTarget.id, descriptor);
+    const handleFaceCapture = async (capture) => {
+        await enrollFace(faceTarget.id, { ...capture, identityImage });
         setNotice(`Face ID saved for ${faceTarget.fullName}.`);
-        closeModal(() => setFaceTarget(null));
+        closeModal(() => {
+            setFaceTarget(null);
+            setIdentityImage("");
+        });
     };
 
     const openDelete = (employee) => {
@@ -539,7 +544,10 @@ export default function AdminManageUsers() {
                                     <button
                                         type="button"
                                         className={styles.actionButton}
-                                        onClick={() => setFaceTarget(employee)}
+                                        onClick={() => {
+                                            setIdentityImage("");
+                                            setFaceTarget(employee);
+                                        }}
                                         disabled={Boolean(busyAction)}
                                     >
                                         <i className="fa-solid fa-face-viewfinder"></i>
@@ -604,7 +612,10 @@ export default function AdminManageUsers() {
                                 <FaceStatus account={admin} />
                             </div>
                             <div className={styles.adminActions}>
-                                <button type="button" className={styles.actionButton} onClick={() => setFaceTarget(admin)} disabled={Boolean(busyAction)}>
+                                <button type="button" className={styles.actionButton} onClick={() => {
+                                    setIdentityImage("");
+                                    setFaceTarget(admin);
+                                }} disabled={Boolean(busyAction)}>
                                     <i className="fa-solid fa-face-viewfinder"></i>
                                     {admin.faceEnrolled ? "Re-enroll" : "Enroll"}
                                 </button>
@@ -672,11 +683,21 @@ export default function AdminManageUsers() {
             </div>
 
             {faceTarget && (
-                <Modal title={`Face ID for ${faceTarget.fullName}`} onClose={() => closeModal(() => setFaceTarget(null))} closing={modalClosing}>
+                <Modal title={`Face ID for ${faceTarget.fullName}`} onClose={() => closeModal(() => {
+                    setFaceTarget(null);
+                    setIdentityImage("");
+                })} closing={modalClosing}>
                     <p className={styles.modalIntro}>
-                        The person must be in front of this device. The scan asks them to turn their head briefly.
+                        Upload the person's ID, then capture them on this device.
+                        The scan asks them to turn their head briefly.
                     </p>
-                    <FaceCapture actionLabel="Capture face" onCapture={handleFaceCapture} />
+                    <IdentityDocumentInput onChange={setIdentityImage} />
+                    <FaceCapture
+                        actionLabel="Capture face"
+                        disabled={!identityImage}
+                        disabledMessage="Upload the ID photo first"
+                        onCapture={handleFaceCapture}
+                    />
                 </Modal>
             )}
 

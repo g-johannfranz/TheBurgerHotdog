@@ -97,8 +97,9 @@ export function AuthProvider({ children }) {
     };
 
     // Sends a face descriptor and marks this sign-in as face-verified.
-    const submitFace = async (path, descriptor) => {
-        await apiRequest(path, { method: "POST", body: { descriptor } });
+    const submitFace = async (path, capture) => {
+        const body = Array.isArray(capture) ? { descriptor: capture } : capture;
+        await apiRequest(path, { method: "POST", body });
         const current = readAuthSession();
         storeSession({
             ...current,
@@ -111,7 +112,7 @@ export function AuthProvider({ children }) {
         });
     };
     const verifyFace = (descriptor) => submitFace("/face/verify", descriptor);
-    const enrollFace = (descriptor) => submitFace("/face/enroll", descriptor);
+    const enrollFace = (capture) => submitFace("/face/enroll", capture);
 
     const signOut = async () => {
         const accessToken = session?.accessToken;

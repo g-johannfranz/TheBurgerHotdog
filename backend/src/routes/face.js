@@ -7,12 +7,14 @@ import {
     faceMatchThreshold,
     parseDescriptor,
 } from "../lib/face.js";
+import { verifyIdentityEnrollment } from "../lib/identityVerification.js";
 import {
     openVerificationSession,
     recordFaceEvent,
     saveFaceTemplate,
 } from "../lib/faceStore.js";
 import { HttpError } from "../lib/httpError.js";
+import { rateLimit } from "../lib/rateLimit.js";
 import { supabase } from "../lib/supabase.js";
 import { authenticateUnverified } from "../middleware/auth.js";
 
@@ -82,7 +84,14 @@ router.post("/verify", async (request, response) => {
 });
 
 // First-time self enrollment. Replacing an existing face needs an Admin.
-router.post("/enroll", async (request, response) => {
+const identityEnrollmentLimit = rateLimit({
+    windowMs: 10 * 60_000,
+    max: 10,
+    key: (request) => request.user.id,
+    message: "Too many identity checks. Please try again in 10 minutes.",
+});
+
+router.post("/enroll", identityEnrollmentLimit, async (request, response) => {
     requireAuthSession(request);
     const descriptor = parseDescriptor(request.body?.descriptor);
     if (request.face.enrolled) {
@@ -92,6 +101,11 @@ router.post("/enroll", async (request, response) => {
             "FACE_ALREADY_ENROLLED",
         );
     }
+    const identity = await verifyIdentityEnrollment({
+        fullName: request.user.full_name,
+        identityImage: request.body?.identityImage,
+        liveImage: request.body?.liveImage,
+    });
 
     await saveFaceTemplate({
         profileId: request.user.id,
@@ -108,7 +122,11 @@ router.post("/enroll", async (request, response) => {
         targetType: "profile",
         targetId: request.user.id,
         summary: `${request.user.role} enrolled their face.`,
-        metadata: { self: true },
+        metadata: {
+            self: true,
+            identityProvider: identity.provider,
+            identityConfidence: identity.confidence,
+        },
     });
     response.status(201).json({ verified: true, expiresAt });
 });

@@ -628,10 +628,10 @@ export function AdminDataProvider({ children }) {
     );
 
     const enrollFace = useCallback(
-        async (profileId, descriptor) => {
+        async (profileId, capture) => {
             await apiRequest(`/admin/users/${profileId}/face`, {
                 method: "PUT",
-                body: { descriptor },
+                body: capture,
             });
             await refreshData({ silent: true });
         },

@@ -4,6 +4,7 @@ import { writeAuditLog } from "../lib/audit.js";
 import { throwDatabaseError } from "../lib/databaseError.js";
 import { parseDescriptor } from "../lib/face.js";
 import { saveFaceTemplate } from "../lib/faceStore.js";
+import { verifyIdentityEnrollment } from "../lib/identityVerification.js";
 import { HttpError } from "../lib/httpError.js";
 import {
     buildStockMap,
@@ -292,6 +293,11 @@ router.put("/admin/users/:profileId/face", async (request, response) => {
     if (error) throwDatabaseError(error);
     if (!profile) throw new HttpError(404, "Account was not found.", "NOT_FOUND");
 
+    const identity = await verifyIdentityEnrollment({
+        fullName: profile.full_name,
+        identityImage: request.body?.identityImage,
+        liveImage: request.body?.liveImage,
+    });
     await saveFaceTemplate({
         profileId,
         descriptor,
@@ -303,7 +309,11 @@ router.put("/admin/users/:profileId/face", async (request, response) => {
         targetType: "profile",
         targetId: profileId,
         summary: `Face enrolled for ${profile.full_name}.`,
-        metadata: { self: profileId === request.user.id },
+        metadata: {
+            self: profileId === request.user.id,
+            identityProvider: identity.provider,
+            identityConfidence: identity.confidence,
+        },
     });
     response.status(204).end();
 });

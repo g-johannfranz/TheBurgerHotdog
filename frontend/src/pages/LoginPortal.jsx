@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import FaceCapture from "../components/FaceCapture";
+import IdentityDocumentInput from "../components/IdentityDocumentInput";
 import { useAuth } from "../context/AuthContext";
 import { isValidEmail } from "../lib/validation";
 import styles from "./LoginPortal.module.css";
@@ -71,6 +72,11 @@ function BrandPanel() {
 
 function FaceStep({ profile, face, onVerify, onEnroll, onCancel }) {
     const enrolling = !face?.enrolled;
+    const [identityImage, setIdentityImage] = useState("");
+    const handleCapture = (capture) =>
+        enrolling
+            ? onEnroll({ ...capture, identityImage })
+            : onVerify(capture.descriptor);
     return (
         <div className={styles.loginShell}>
             <BrandPanel />
@@ -86,9 +92,14 @@ function FaceStep({ profile, face, onVerify, onEnroll, onCancel }) {
                             ? `${profile.full_name}, register your face once to finish setting up secure access.`
                             : `${profile.full_name}, complete a quick face check to continue to your workspace.`}
                     </p>
+                    {enrolling && (
+                        <IdentityDocumentInput onChange={setIdentityImage} />
+                    )}
                     <FaceCapture
                         actionLabel={enrolling ? "Register my face" : "Verify my face"}
-                        onCapture={enrolling ? onEnroll : onVerify}
+                        disabled={enrolling && !identityImage}
+                        disabledMessage="Upload an ID photo first"
+                        onCapture={handleCapture}
                     />
                     <button
                         type="button"

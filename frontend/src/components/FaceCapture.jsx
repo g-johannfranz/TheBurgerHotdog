@@ -25,7 +25,12 @@ function cameraErrorMessage(error) {
 
 // Shows the camera, runs a short "turn your head" check, then hands a face
 // descriptor to onCapture. onCapture should throw to show an error and allow a retry.
-export default function FaceCapture({ actionLabel = "Start face scan", onCapture }) {
+export default function FaceCapture({
+    actionLabel = "Start face scan",
+    disabled = false,
+    disabledMessage = "",
+    onCapture,
+}) {
     const videoRef = useRef(null);
     const scanRef = useRef(0);
     const [status, setStatus] = useState("starting");
@@ -83,6 +88,10 @@ export default function FaceCapture({ actionLabel = "Start face scan", onCapture
     };
 
     const startScan = async () => {
+        if (disabled) {
+            setError(disabledMessage);
+            return;
+        }
         scanRef.current += 1;
         const token = scanRef.current;
         setError("");
@@ -99,9 +108,17 @@ export default function FaceCapture({ actionLabel = "Start face scan", onCapture
             const descriptor = await captureDescriptor(videoRef.current);
             if (!descriptor) throw new Error("No face was detected. Please try again.");
 
+            const canvas = document.createElement("canvas");
+            canvas.width = videoRef.current.videoWidth;
+            canvas.height = videoRef.current.videoHeight;
+            canvas
+                .getContext("2d")
+                .drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+            const liveImage = canvas.toDataURL("image/jpeg", 0.82);
+
             setStatus("submitting");
             setMessage("Checking your face...");
-            await onCapture(descriptor);
+            await onCapture({ descriptor, liveImage });
         } catch (scanError) {
             if (scanRef.current !== token) return;
             setStatus("ready");
@@ -137,7 +154,7 @@ export default function FaceCapture({ actionLabel = "Start face scan", onCapture
                     type="button"
                     className="btn btn-dark w-100"
                     onClick={startScan}
-                    disabled={status === "starting" || busy}
+                    disabled={disabled || status === "starting" || busy}
                 >
                     {busy ? (
                         <>
@@ -147,7 +164,7 @@ export default function FaceCapture({ actionLabel = "Start face scan", onCapture
                     ) : (
                         <>
                             <i className="fa-solid fa-camera me-2"></i>
-                            {actionLabel}
+                            {disabled && disabledMessage ? disabledMessage : actionLabel}
                         </>
                     )}
                 </button>
