@@ -3,6 +3,8 @@ import { apiRequest } from "../../lib/api";
 import { displayDateTime } from "../../lib/storeData";
 import styles from "./AdminAuditLogs.module.css";
 
+const PAGE_SIZE = 10;
+
 const severityDetails = {
     critical: {
         label: "Major",
@@ -30,6 +32,7 @@ export default function AdminAuditLogs() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [search, setSearch] = useState("");
+    const [page, setPage] = useState(1);
 
     const loadLogs = useCallback(async () => {
         setLoading(true);
@@ -37,6 +40,7 @@ export default function AdminAuditLogs() {
         try {
             const result = await apiRequest("/admin/audit-logs?limit=250");
             setLogs(result.logs);
+            setPage(1);
         } catch (requestError) {
             setError(requestError.message);
         } finally {
@@ -64,6 +68,10 @@ export default function AdminAuditLogs() {
             .filter(Boolean)
             .some((value) => value.toLowerCase().includes(query)),
     );
+    const pageCount = Math.max(1, Math.ceil(filteredLogs.length / PAGE_SIZE));
+    const currentPage = Math.min(page, pageCount);
+    const pageStart = (currentPage - 1) * PAGE_SIZE;
+    const visibleLogs = filteredLogs.slice(pageStart, pageStart + PAGE_SIZE);
 
     return (
         <div>
@@ -103,11 +111,19 @@ export default function AdminAuditLogs() {
                             className="form-control form-control-sm"
                             placeholder="Search actor, action, or record..."
                             value={search}
-                            onChange={(event) => setSearch(event.target.value)}
+                            onChange={(event) => {
+                                setSearch(event.target.value);
+                                setPage(1);
+                            }}
                         />
                     </div>
                     <div className="col-12 col-md-6 text-md-end small text-muted align-self-center">
-                        Showing {filteredLogs.length} of {logs.length} recent records
+                        {filteredLogs.length > 0
+                            ? `Showing ${pageStart + 1}-${Math.min(
+                                  pageStart + PAGE_SIZE,
+                                  filteredLogs.length,
+                              )} of ${filteredLogs.length} matching records`
+                            : "No matching records"}
                     </div>
                 </div>
                 <div className="d-flex flex-wrap gap-3 small text-muted mb-3">
@@ -136,7 +152,7 @@ export default function AdminAuditLogs() {
                             </tr>
                         </thead>
                         <tbody>
-                            {filteredLogs.map((log) => {
+                            {visibleLogs.map((log) => {
                                 const severity = severityFor(log);
                                 return (
                                 <tr key={log.id} className={severity.rowClass}>
@@ -220,6 +236,37 @@ export default function AdminAuditLogs() {
                         </tbody>
                     </table>
                 </div>
+                {!loading && filteredLogs.length > 0 && (
+                    <div className={styles.pagination}>
+                        <span>
+                            Page {currentPage} of {pageCount}
+                        </span>
+                        <div>
+                            <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary"
+                                onClick={() =>
+                                    setPage(Math.max(1, currentPage - 1))
+                                }
+                                disabled={currentPage === 1}
+                            >
+                                <i className="fa-solid fa-chevron-left me-1"></i>
+                                Previous
+                            </button>
+                            <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary"
+                                onClick={() =>
+                                    setPage(Math.min(pageCount, currentPage + 1))
+                                }
+                                disabled={currentPage === pageCount}
+                            >
+                                Next
+                                <i className="fa-solid fa-chevron-right ms-1"></i>
+                            </button>
+                        </div>
+                    </div>
+                )}
                 {loading && (
                     <div className="text-center text-muted py-3">
                         Loading audit logs...

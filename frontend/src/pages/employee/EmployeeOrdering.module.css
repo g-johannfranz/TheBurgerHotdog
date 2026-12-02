@@ -1,21 +1,82 @@
 .posShell {
-    --pos-orange: #ffb703;
-    --pos-dark: #151515;
-    --pos-muted: #746f67;
-    --pos-line: #e4ded2;
+    --pos-orange: #e6a82e;
+    --pos-dark: #202020;
+    --pos-muted: #71695f;
+    --pos-line: #e4dccf;
     --pos-surface: #fffdf8;
-    --pos-soft: #f4efe6;
+    --pos-soft: #f7f1e5;
     display: flex;
     flex-direction: column;
-    gap: 18px;
-    animation: posEnter 240ms ease-out both;
+    gap: 14px;
+    animation: posEnter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.posShell button,
+.posShell a {
+    position: relative;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+}
+
+.posShell button::before,
+.posShell a::before {
+    position: absolute;
+    z-index: 8;
+    inset: 0;
+    border-radius: inherit;
+    background: radial-gradient(
+        circle 68px at var(--feedback-x, 50%) var(--feedback-y, 50%),
+        rgb(255 255 255 / 46%),
+        rgb(255 255 255 / 16%) 44%,
+        transparent 72%
+    );
+    content: "";
+    opacity: 0;
+    pointer-events: none;
+    transform: scale(0.6);
+}
+
+.posShell button.controlPressed::before,
+.posShell a.controlPressed::before {
+    animation: controlRipple 500ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.posShell button:focus-visible,
+.posShell a:focus-visible,
+.posShell input:focus-visible {
+    outline: 3px solid rgb(230 168 46 / 58%);
+    outline-offset: 2px;
 }
 
 .pageHeader {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 24px;
+    gap: 20px;
+    padding: 18px 20px;
+    border: 1px solid var(--pos-line);
+    border-radius: 16px;
+    background:
+        linear-gradient(110deg, rgb(255 255 255 / 98%), rgb(255 248 229 / 92%));
+    box-shadow: 0 10px 30px rgb(74 56 26 / 7%);
+    animation: headerSettle 520ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.liveQueuePill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border: 1px solid #bddbc9;
+    border-radius: 999px;
+    color: #17653e;
+    background: #e7f5ed;
+    font-size: 0.78rem;
+    font-weight: 800;
+}
+
+.liveQueuePill i {
+    animation: signalPulse 1.8s ease-in-out infinite;
 }
 
 .pageHeader h1 {
@@ -45,8 +106,9 @@
     display: flex;
     gap: 4px;
     padding: 4px;
-    background: #e9e3d9;
-    border-radius: 12px;
+    background: #e8dfd1;
+    border: 1px solid #d8cdbb;
+    border-radius: 13px;
 }
 
 .workspaceSwitch button,
@@ -64,7 +126,16 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 10px 14px;
+    padding: 11px 16px;
+    transition:
+        color 180ms ease-in-out,
+        background-color 180ms ease-in-out,
+        box-shadow 180ms ease-in-out,
+        transform 180ms ease-in-out;
+}
+
+.workspaceSwitch button:active {
+    transform: scale(0.97);
 }
 
 .workspaceSwitch button > span {
@@ -79,13 +150,13 @@
 .workspaceSwitch .selectedTab {
     background: #fff;
     color: var(--pos-dark);
-    box-shadow: 0 2px 7px rgb(31 25 17 / 10%);
+    box-shadow: 0 5px 13px rgb(31 25 17 / 12%);
 }
 
 .registerGrid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(310px, 360px);
-    gap: 18px;
+    gap: 14px;
     align-items: start;
 }
 
@@ -94,19 +165,20 @@
 .queueWorkspace {
     border: 1px solid var(--pos-line);
     background: var(--pos-surface);
-    box-shadow: 0 7px 24px rgb(55 43 26 / 5%);
+    box-shadow: 0 10px 30px rgb(55 43 26 / 7%);
 }
 
 .catalogPanel {
     min-width: 0;
-    border-radius: 16px;
+    border-top: 4px solid var(--pos-orange);
+    border-radius: 17px;
     overflow: hidden;
 }
 
 .catalogToolbar {
     display: flex;
     gap: 12px;
-    padding: 14px;
+    padding: 13px;
     border-bottom: 1px solid var(--pos-line);
 }
 
@@ -117,9 +189,17 @@
     min-width: 0;
     gap: 9px;
     border: 1px solid var(--pos-line);
-    border-radius: 10px;
+    border-radius: 11px;
     background: #fff;
     padding: 0 12px;
+    transition:
+        border-color 180ms ease-in-out,
+        box-shadow 180ms ease-in-out;
+}
+
+.searchBox:focus-within {
+    border-color: var(--pos-orange);
+    box-shadow: 0 0 0 4px rgb(230 168 46 / 14%);
 }
 
 .searchBox i {
@@ -149,7 +229,7 @@
     display: flex;
     padding: 3px;
     border: 1px solid var(--pos-line);
-    border-radius: 10px;
+    border-radius: 11px;
     background: var(--pos-soft);
 }
 
@@ -166,6 +246,14 @@
     font-weight: 750;
     white-space: nowrap;
     cursor: pointer;
+    transition:
+        color 180ms ease-in-out,
+        background-color 180ms ease-in-out,
+        transform 180ms ease-in-out;
+}
+
+.diningToggle button:active {
+    transform: scale(0.96);
 }
 
 .diningToggle .activeDining {
@@ -176,11 +264,14 @@
 .categoryRail {
     display: flex;
     gap: 8px;
-    padding: 12px 14px 0;
+    padding: 11px 13px 0;
     overflow-x: auto;
 }
 
 .categoryRail button {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
     border: 1px solid var(--pos-line);
     border-radius: 999px;
     background: #fff;
@@ -190,6 +281,20 @@
     font-weight: 750;
     white-space: nowrap;
     cursor: pointer;
+    transition:
+        color 180ms ease-in-out,
+        background-color 180ms ease-in-out,
+        border-color 180ms ease-in-out,
+        transform 180ms ease-in-out;
+}
+
+.categoryRail button:hover {
+    border-color: var(--pos-orange);
+    transform: translateY(-1px);
+}
+
+.categoryRail button:active:not(:disabled) {
+    transform: translateY(1px) scale(0.98);
 }
 
 .categoryRail .activeCategory {
@@ -200,9 +305,9 @@
 
 .productGrid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-    gap: 12px;
-    padding: 14px;
+    grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+    gap: 11px;
+    padding: 13px;
 }
 
 .productCard {
@@ -210,13 +315,15 @@
     min-width: 0;
     flex-direction: column;
     border: 1px solid var(--pos-line);
-    border-radius: 13px;
+    border-radius: 14px;
     background: #fff;
     overflow: hidden;
     transition:
-        border-color 0.15s ease,
-        box-shadow 0.15s ease,
-        transform 0.15s ease;
+        border-color 200ms ease-in-out,
+        box-shadow 240ms ease-in-out,
+        transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: productEnter 480ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+    animation-delay: calc(var(--card-index, 0) * 42ms);
 }
 
 .productActions button:active:not(:disabled),
@@ -227,9 +334,9 @@
 }
 
 .productCard:hover {
-    border-color: #c9bfae;
-    box-shadow: 0 8px 18px rgb(48 38 23 / 8%);
-    transform: translateY(-1px);
+    border-color: #d1aa5d;
+    box-shadow: 0 12px 28px rgb(48 38 23 / 11%);
+    transform: translateY(-4px);
 }
 
 .unavailableCard {
@@ -241,10 +348,10 @@
     display: flex;
     flex: 1;
     gap: 11px;
-    min-height: 112px;
+    min-height: 126px;
     border: 0;
     background: transparent;
-    padding: 14px;
+    padding: 15px;
     text-align: left;
     cursor: pointer;
 }
@@ -263,6 +370,16 @@
     background: #fff0c7;
     color: #9a5600;
     font-size: 1.15rem;
+    transition:
+        color 220ms ease-in-out,
+        background-color 220ms ease-in-out,
+        transform 260ms cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+.productCard:hover .productIcon {
+    color: #fff;
+    background: var(--pos-dark);
+    transform: rotate(-7deg) scale(1.08);
 }
 
 .productCopy {
@@ -302,7 +419,7 @@
     justify-content: space-between;
     gap: 8px;
     border-top: 1px solid var(--pos-line);
-    padding: 10px 12px;
+    padding: 11px 12px;
 }
 
 .productFooter > div:first-child {
@@ -342,14 +459,25 @@
 
 .productActions button {
     display: grid;
-    width: 31px;
-    height: 31px;
+    width: 35px;
+    height: 35px;
     place-items: center;
     border: 1px solid #d4ccbf;
     border-radius: 8px;
     background: #fff;
     color: var(--pos-dark);
     cursor: pointer;
+    transition:
+        background-color 180ms ease-in-out,
+        border-color 180ms ease-in-out,
+        box-shadow 180ms ease-in-out,
+        transform 180ms ease-in-out;
+}
+
+.productActions button:hover:not(:disabled) {
+    border-color: var(--pos-orange);
+    box-shadow: 0 6px 13px rgb(84 62 20 / 10%);
+    transform: translateY(-2px);
 }
 
 .productActions button:last-child {
@@ -369,7 +497,8 @@
     min-height: calc(100vh - 182px);
     max-height: calc(100vh - 105px);
     flex-direction: column;
-    border-radius: 16px;
+    border-top: 4px solid var(--pos-orange);
+    border-radius: 17px;
     overflow: hidden;
 }
 
@@ -377,7 +506,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 17px 18px 11px;
+    padding: 18px 18px 12px;
+    background: linear-gradient(130deg, #fffdf8, #fff6df);
 }
 
 .ticketHeader h2 {
@@ -388,14 +518,15 @@
 
 .itemCount {
     display: grid;
-    width: 32px;
-    height: 32px;
+    width: 36px;
+    height: 36px;
     place-items: center;
     border-radius: 50%;
     background: var(--pos-dark);
     color: #fff;
     font-size: 0.82rem;
     font-weight: 800;
+    box-shadow: 0 0 0 5px rgb(32 32 32 / 7%);
 }
 
 .ticketMode {
@@ -430,6 +561,7 @@
 .ticketItem {
     padding: 13px 16px;
     border-bottom: 1px solid var(--pos-line);
+    animation: ticketItemEnter 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .ticketItem:last-child {
@@ -475,14 +607,24 @@
 
 .ticketItemBottom button {
     display: grid;
-    width: 27px;
-    height: 27px;
+    width: 32px;
+    height: 32px;
     place-items: center;
     border: 1px solid #d6cec0;
     border-radius: 7px;
     background: #fff;
     color: var(--pos-dark);
     cursor: pointer;
+    transition:
+        background-color 180ms ease-in-out,
+        border-color 180ms ease-in-out,
+        transform 180ms ease-in-out;
+}
+
+.ticketItemBottom button:hover {
+    background: #fff4d7;
+    border-color: var(--pos-orange);
+    transform: translateY(-1px);
 }
 
 .ticketItemBottom > strong {
@@ -578,7 +720,7 @@
 
 .chargeButton {
     justify-content: space-between;
-    min-height: 50px;
+    min-height: 54px;
     padding: 11px 14px;
 }
 
@@ -586,6 +728,17 @@
     margin-left: auto;
     margin-right: 15px;
     font-size: 1.05rem;
+    box-shadow: 0 9px 22px rgb(142 94 0 / 16%);
+    transition:
+        background-color 180ms ease-in-out,
+        box-shadow 180ms ease-in-out,
+        transform 180ms ease-in-out;
+}
+
+.chargeButton:hover:not(:disabled) {
+    background: #f0b73d;
+    box-shadow: 0 13px 28px rgb(142 94 0 / 22%);
+    transform: translateY(-2px);
 }
 
 .chargeButton:disabled,
@@ -635,7 +788,8 @@
 }
 
 .queueWorkspace {
-    border-radius: 16px;
+    border-top: 4px solid var(--pos-orange);
+    border-radius: 17px;
     padding: 16px;
 }
 
@@ -652,7 +806,17 @@
     border: 1px solid var(--pos-line);
     border-radius: 12px;
     background: #fff;
-    padding: 13px 15px;
+    padding: 15px 17px;
+    transition:
+        border-color 200ms ease-in-out,
+        box-shadow 200ms ease-in-out,
+        transform 200ms ease-in-out;
+}
+
+.queueSummary article:hover {
+    border-color: #d1aa5d;
+    box-shadow: 0 10px 22px rgb(55 43 26 / 8%);
+    transform: translateY(-2px);
 }
 
 .queueSummary span {
@@ -750,6 +914,7 @@
     border-radius: 12px;
     background: #fff;
     overflow: hidden;
+    animation: productEnter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
     transition:
         box-shadow 180ms ease,
         transform 180ms ease;
@@ -1010,7 +1175,11 @@
     display: grid;
     place-items: center;
     overflow-y: auto;
-    background: rgb(14 14 14 / 68%);
+    background: rgb(14 14 14 / 72%);
+    backdrop-filter: blur(7px);
+    transition:
+        opacity 220ms ease-in-out,
+        visibility 220ms ease-in-out;
     padding: 22px;
 }
 
@@ -1019,9 +1188,24 @@
     max-height: calc(100vh - 44px);
     border-radius: 16px;
     background: var(--pos-surface);
-    box-shadow: 0 24px 60px rgb(0 0 0 / 28%);
+    box-shadow: 0 28px 80px rgb(0 0 0 / 34%);
     padding: 20px;
     overflow-y: auto;
+    animation: modalLift 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    transition:
+        opacity 220ms ease-in-out,
+        transform 220ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.modalBackdrop.modalClosing {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.modal.modalClosing {
+    animation: none;
+    opacity: 0;
+    transform: translateY(18px) scale(0.97);
 }
 
 .checkoutModal {
@@ -1208,6 +1392,17 @@
     padding: 12px;
     text-align: left;
     cursor: pointer;
+    transition:
+        border-color 180ms ease-in-out,
+        background-color 180ms ease-in-out,
+        box-shadow 180ms ease-in-out,
+        transform 180ms ease-in-out;
+}
+
+.paymentChoices button:hover {
+    border-color: var(--pos-orange);
+    box-shadow: 0 8px 18px rgb(69 50 19 / 8%);
+    transform: translateY(-2px);
 }
 
 .paymentChoices button > i {
@@ -1409,6 +1604,71 @@
     }
 }
 
+@keyframes headerSettle {
+    from {
+        opacity: 0;
+        transform: translateY(-10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes productEnter {
+    from {
+        opacity: 0;
+        transform: translateY(16px) scale(0.98);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes ticketItemEnter {
+    from {
+        opacity: 0;
+        transform: translateX(10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@keyframes modalLift {
+    from {
+        opacity: 0;
+        transform: translateY(24px) scale(0.96);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes controlRipple {
+    0% {
+        opacity: 0;
+        transform: scale(0.6);
+    }
+    35% {
+        opacity: 1;
+    }
+    100% {
+        opacity: 0;
+        transform: scale(1.8);
+    }
+}
+
+@keyframes signalPulse {
+    50% {
+        opacity: 0.45;
+        transform: scale(0.88);
+    }
+}
+
 @media (max-width: 1100px) {
     .registerGrid {
         grid-template-columns: minmax(0, 1fr) 315px;
@@ -1480,17 +1740,6 @@
         justify-content: center;
     }
 
-    @media (prefers-reduced-motion: reduce) {
-        .posShell {
-            animation: none;
-        }
-
-        .productCard,
-        .liveOrderCard {
-            transition: none;
-        }
-    }
-
     .productGrid {
         grid-template-columns: 1fr 1fr;
     }
@@ -1542,5 +1791,37 @@
     .productMain {
         min-height: 105px;
         flex-direction: row;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .posShell,
+    .pageHeader,
+    .productCard,
+    .ticketItem,
+    .liveOrderCard,
+    .modal {
+        animation: none;
+        transition: none;
+    }
+
+    .liveQueuePill i {
+        animation: none;
+    }
+
+    .productCard,
+    .liveOrderCard,
+    .workspaceSwitch button,
+    .categoryRail button,
+    .productActions button,
+    .ticketItemBottom button,
+    .chargeButton,
+    .paymentChoices button {
+        transition: none;
+    }
+
+    .posShell button.controlPressed::before,
+    .posShell a.controlPressed::before {
+        animation: none;
     }
 }

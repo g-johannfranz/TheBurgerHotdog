@@ -31,9 +31,12 @@ Run these files **in order**, each one once (they are idempotent, so re-running 
 3. `supabase/migrations/20261202010000_allow_employee_account_deletion.sql`
 4. `supabase/migrations/20261202190000_audit_log_severity.sql`
 5. `supabase/migrations/20261202210000_hitpay_checkout_url.sql`
-6. *(optional demo data)* `supabase/seed.sql`
+6. `supabase/migrations/20261203003000_menu_category_icons.sql`
+7. `supabase/migrations/20261203010000_batch_quantity_and_remove_station.sql`
+8. `supabase/migrations/20261203011000_backfill_employee_codes.sql`
+9. *(optional demo data)* `supabase/seed.sql`
 
-Run migrations 2-5 **before** starting the updated API.
+Run migrations 2-8 **before** starting the updated API.
 
 ### 2. Backend
 

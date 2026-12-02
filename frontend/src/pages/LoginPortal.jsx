@@ -7,20 +7,84 @@ import styles from "./LoginPortal.module.css";
 
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_SECONDS = 60;
+const LOGIN_SECURITY_KEY = "tbh_login_security";
+const ROLES = {
+    employee: {
+        label: "Employee",
+        heading: "Start your shift",
+        description: "Sign in to take orders and keep the floor moving.",
+        identifierLabel: "Email or staff ID",
+        placeholder: "you@theburgerhotdog.com or staff ID",
+        icon: "fa-user",
+    },
+    admin: {
+        label: "Admin",
+        heading: "Manage the store",
+        description: "Sign in to access operations, staff, and reports.",
+        identifierLabel: "Admin email or ID",
+        placeholder: "admin@theburgerhotdog.com or admin ID",
+        icon: "fa-user-shield",
+    },
+};
+
+function BrandPanel() {
+    return (
+        <aside className={styles.brandPanel}>
+            <div className={styles.brandGlow} aria-hidden="true"></div>
+            <Link className={styles.brandLockup} to="/kiosk" aria-label="Open customer ordering">
+                <span className={styles.brandBadge}>
+                    <i className="fa-solid fa-burger"></i>
+                </span>
+                <span>
+                    <strong>THE<span>BURGER</span>HOTDOG</strong>
+                    <small>Counter ordering &amp; stock system</small>
+                </span>
+            </Link>
+
+            <div className={styles.brandMessage}>
+                <span className={styles.brandEyebrow}>
+                    <i className="fa-solid fa-bolt"></i>
+                    Built for busy counters
+                </span>
+                <h1>Good food.<br />Great shifts.</h1>
+                <p>One secure place to serve customers, manage stock, and run the store.</p>
+                <div className={styles.featureList}>
+                    <span><i className="fa-solid fa-circle-check"></i> Fast staff access</span>
+                    <span><i className="fa-solid fa-circle-check"></i> Secure role verification</span>
+                    <span><i className="fa-solid fa-circle-check"></i> Live store operations</span>
+                </div>
+            </div>
+
+            <Link className={styles.kioskLink} to="/kiosk">
+                <span>
+                    <i className="fa-solid fa-cash-register"></i>
+                    <span>
+                        Customer ordering
+                        <small>Open the self-service kiosk</small>
+                    </span>
+                </span>
+                <i className="fa-solid fa-arrow-up-right-from-square"></i>
+            </Link>
+        </aside>
+    );
+}
 
 function FaceStep({ profile, face, onVerify, onEnroll, onCancel }) {
     const enrolling = !face?.enrolled;
     return (
-        <div className={styles.loginWrapper}>
-            <main className="d-flex flex-column align-items-center justify-content-center flex-grow-1 w-100 px-3 py-4">
-                <section className={styles.loginCard}>
-                    <h3 className={styles.cardTitle}>
-                        {enrolling ? "Set Up Face ID" : "Face Verification"}
-                    </h3>
-                    <p className={`${styles.cardSubtitle} mb-3`}>
+        <div className={styles.loginShell}>
+            <BrandPanel />
+            <main className={styles.authPanel}>
+                <section className={`${styles.authCard} ${styles.faceCard}`}>
+                    <div className={styles.faceIcon}>
+                        <i className="fa-solid fa-expand"></i>
+                    </div>
+                    <span className={styles.authEyebrow}>Identity check</span>
+                    <h2>{enrolling ? "Set up Face ID" : "Verify it's you"}</h2>
+                    <p className={styles.authIntro}>
                         {enrolling
-                            ? `${profile.full_name}, register your face once. You will use it every time you sign in.`
-                            : `${profile.full_name}, confirm it is you to continue.`}
+                            ? `${profile.full_name}, register your face once to finish setting up secure access.`
+                            : `${profile.full_name}, complete a quick face check to continue to your workspace.`}
                     </p>
                     <FaceCapture
                         actionLabel={enrolling ? "Register my face" : "Verify my face"}
@@ -28,9 +92,10 @@ function FaceStep({ profile, face, onVerify, onEnroll, onCancel }) {
                     />
                     <button
                         type="button"
-                        className="btn btn-link btn-sm w-100 mt-2"
+                        className={styles.secondaryButton}
                         onClick={onCancel}
                     >
+                        <i className="fa-solid fa-arrow-left"></i>
                         Use a different account
                     </button>
                 </section>
@@ -38,6 +103,50 @@ function FaceStep({ profile, face, onVerify, onEnroll, onCancel }) {
         </div>
     );
 }
+
+const createRoleState = () => ({
+    employee: { identifier: "", password: "", feedback: "", feedbackKey: 0 },
+    admin: { identifier: "", password: "", feedback: "", feedbackKey: 0 },
+});
+
+const createEmptySecurityState = () => ({
+    employee: { failedAttempts: 0, lockoutSeconds: 0 },
+    admin: { failedAttempts: 0, lockoutSeconds: 0 },
+});
+
+const createSecurityState = () => {
+    const fallback = createEmptySecurityState();
+    try {
+        const saved = JSON.parse(localStorage.getItem(LOGIN_SECURITY_KEY));
+        const now = Date.now();
+        return Object.fromEntries(
+            Object.entries(fallback).map(([roleName, defaultState]) => {
+                const entry = saved?.[roleName];
+                const savedAttempts = Number.isInteger(entry?.failedAttempts)
+                    ? Math.max(0, Math.min(MAX_ATTEMPTS, entry.failedAttempts))
+                    : defaultState.failedAttempts;
+                const hadLockout = Number.isFinite(entry?.lockoutUntil);
+                const lockoutSeconds = hadLockout
+                    ? Math.min(
+                        LOCKOUT_SECONDS,
+                        Math.max(0, Math.ceil((entry.lockoutUntil - now) / 1000)),
+                    )
+                    : 0;
+                return [
+                    roleName,
+                    {
+                        failedAttempts: hadLockout && lockoutSeconds === 0
+                            ? 0
+                            : savedAttempts,
+                        lockoutSeconds,
+                    },
+                ];
+            }),
+        );
+    } catch {
+        return fallback;
+    }
+};
 
 export default function LoginPortal() {
     const navigate = useNavigate();
@@ -53,32 +162,64 @@ export default function LoginPortal() {
         loading,
     } = useAuth();
     const [role, setRole] = useState("employee");
-    const [identifier, setIdentifier] = useState("");
-    const [password, setPassword] = useState("");
+    const [forms, setForms] = useState(createRoleState);
+    const [security, setSecurity] = useState(createSecurityState);
     const [showPassword, setShowPassword] = useState(false);
-    const [errorMessage, setErrorMessage] = useState("");
     const [submitting, setSubmitting] = useState(false);
-    const [failedAttempts, setFailedAttempts] = useState(0);
-    const [lockoutSeconds, setLockoutSeconds] = useState(0);
 
     useEffect(() => {
-        if (lockoutSeconds <= 0) return undefined;
+        const now = Date.now();
+        const stored = Object.fromEntries(
+            Object.entries(security).map(([roleName, entry]) => [
+                roleName,
+                {
+                    failedAttempts: entry.failedAttempts,
+                    lockoutUntil: entry.lockoutSeconds > 0
+                        ? now + entry.lockoutSeconds * 1000
+                        : null,
+                },
+            ]),
+        );
+        try {
+            localStorage.setItem(LOGIN_SECURITY_KEY, JSON.stringify(stored));
+        } catch (error) {
+            console.error("Could not save sign-in security state:", error);
+        }
+    }, [security]);
+
+    useEffect(() => {
+        const hasLockout = Object.values(security).some(
+            (entry) => entry.lockoutSeconds > 0,
+        );
+        if (!hasLockout) return undefined;
+
         const timer = window.setInterval(() => {
-            setLockoutSeconds((remaining) =>
-                remaining > 1 ? remaining - 1 : 0,
-            );
+            setSecurity((current) => {
+                const next = {};
+                for (const roleName of Object.keys(current)) {
+                    const remaining = Math.max(
+                        0,
+                        current[roleName].lockoutSeconds - 1,
+                    );
+                    next[roleName] = {
+                        failedAttempts: remaining === 0
+                            ? 0
+                            : current[roleName].failedAttempts,
+                        lockoutSeconds: remaining,
+                    };
+                }
+                return next;
+            });
         }, 1000);
         return () => window.clearInterval(timer);
-    }, [lockoutSeconds]);
+    }, [security]);
 
     if (!loading && session && profile && accessGranted) {
         return (
             <Navigate
-                to={
-                    profile.role === "admin"
-                        ? "/admin/dashboard"
-                        : "/employee/dashboard"
-                }
+                to={profile.role === "admin"
+                    ? "/admin/dashboard"
+                    : "/employee/dashboard"}
                 replace
             />
         );
@@ -96,19 +237,56 @@ export default function LoginPortal() {
         );
     }
 
+    const activeForm = forms[role];
+    const activeSecurity = security[role];
+    const roleDetails = ROLES[role];
+    const submitDisabled = submitting || activeSecurity.lockoutSeconds > 0;
+    const inputDisabled = submitting;
+
+    const updateActiveForm = (field, value) => {
+        setForms((current) => ({
+            ...current,
+            [role]: {
+                ...current[role],
+                [field]: value,
+                feedback: "",
+            },
+        }));
+    };
+
+    const selectRole = (nextRole) => {
+        if (submitting || nextRole === role) return;
+        setRole(nextRole);
+        setShowPassword(false);
+    };
+
     const handleSubmit = async (event) => {
         event.preventDefault();
-        if (lockoutSeconds > 0 || submitting) return;
+        if (submitDisabled) return;
+
+        const identifier = activeForm.identifier.trim();
         if (identifier.includes("@") && !isValidEmail(identifier)) {
-            setErrorMessage("Enter a valid email address.");
+            setForms((current) => ({
+                ...current,
+                [role]: {
+                    ...current[role],
+                    feedback: "That email doesn't look right. Check it and try again.",
+                    feedbackKey: current[role].feedbackKey + 1,
+                },
+            }));
             return;
         }
 
         setSubmitting(true);
-        setErrorMessage("");
+        setForms((current) => ({
+            ...current,
+            [role]: { ...current[role], feedback: "" },
+        }));
+
         try {
-            const result = await signIn(role, identifier.trim(), password);
-            setFailedAttempts(0);
+            const result = await signIn(role, identifier, activeForm.password);
+            setSecurity(createEmptySecurityState());
+            setForms(createRoleState());
             const faceCheckPending =
                 result.face?.required && !result.face?.verified;
             if (!faceCheckPending) {
@@ -120,204 +298,197 @@ export default function LoginPortal() {
                 );
             }
         } catch (error) {
-            const nextAttempts = failedAttempts + 1;
-            setFailedAttempts(nextAttempts);
-            if (nextAttempts >= MAX_ATTEMPTS) {
-                setLockoutSeconds(LOCKOUT_SECONDS);
-                setErrorMessage(
-                    `Too many sign-in attempts. Please wait ${LOCKOUT_SECONDS} seconds.`,
-                );
-            } else {
-                setErrorMessage(error.message);
-            }
+            const nextAttempts = activeSecurity.failedAttempts + 1;
+            const locked = nextAttempts >= MAX_ATTEMPTS;
+            setSecurity((current) => ({
+                ...current,
+                [role]: {
+                    failedAttempts: nextAttempts,
+                    lockoutSeconds: locked ? LOCKOUT_SECONDS : 0,
+                },
+            }));
+            setForms((current) => ({
+                ...current,
+                [role]: {
+                    ...current[role],
+                    password: "",
+                    feedback: locked
+                        ? "Sign-in is temporarily paused after several unsuccessful attempts."
+                        : error.message,
+                    feedbackKey: current[role].feedbackKey + 1,
+                },
+            }));
         } finally {
             setSubmitting(false);
         }
     };
 
-    const selectRole = (nextRole) => {
-        setRole(nextRole);
-        setErrorMessage("");
-    };
-
     return (
-        <div className={styles.loginWrapper}>
-            <header
-                className={`py-3 px-4 d-flex flex-wrap justify-content-between align-items-center gap-3 w-100 ${styles.headerLogin}`}
-            >
-                <div className="d-flex align-items-center gap-3">
-                    <div className={styles.brandBadge}>
+        <div className={styles.loginShell}>
+            <BrandPanel />
+            <main className={styles.authPanel}>
+                <div className={styles.mobileBrand}>
+                    <span className={styles.brandBadge}>
                         <i className="fa-solid fa-burger"></i>
-                    </div>
-                    <div>
-                        <h1 className={`${styles.headerTitle} m-0`}>
-                            THE
-                            <span className={styles.headerAccent}>BURGER</span>
-                            HOTDOG
-                        </h1>
-                        <small className="text-light opacity-75">
-                            Counter Ordering &amp; Stock System
-                        </small>
-                    </div>
-                </div>
-                <Link
-                    className="btn btn-sm btn-outline-light"
-                    to="/kiosk"
-                >
-                    <i className="fa-solid fa-cash-register me-2"></i>
-                    Customer Ordering
-                </Link>
-            </header>
-
-            <main className="d-flex flex-column align-items-center justify-content-center flex-grow-1 w-100 px-3 py-4">
-                <div className="text-center mb-4">
-                    <h2 className={styles.appTitle}>THEBURGERHOTDOG</h2>
-                    <p className={`${styles.appSubtitle} m-0 mt-1`}>
-                        Sign in to take orders, check stock, or manage the store.
-                    </p>
+                    </span>
+                    <strong>THE<span>BURGER</span>HOTDOG</strong>
                 </div>
 
-                <section className={styles.loginCard}>
-                    <h3 className={styles.cardTitle}>Welcome Back</h3>
-                    <p className={`${styles.cardSubtitle} mb-3`}>
-                        Choose your staff role and sign in with your account.
-                    </p>
+                <section className={styles.authCard}>
+                    <span className={styles.authEyebrow}>Secure staff access</span>
+                    <h2>{roleDetails.heading}</h2>
+                    <p className={styles.authIntro}>{roleDetails.description}</p>
 
-                    <div
-                        className={`${styles.roleSwitch} mb-4`}
-                        role="tablist"
-                        aria-label="Staff role"
-                    >
-                        {[
-                            ["employee", "Employee Login", "fa-user"],
-                            ["admin", "Admin Login", "fa-user-shield"],
-                        ].map(([value, label, icon]) => (
+                    <div className={styles.roleSelector} role="tablist" aria-label="Choose your role">
+                        {Object.entries(ROLES).map(([value, details]) => (
                             <button
                                 key={value}
                                 type="button"
                                 role="tab"
                                 aria-selected={role === value}
-                                className={`${styles.roleBtn} ${
-                                    role === value ? styles.roleBtnActive : ""
-                                }`}
+                                className={role === value ? styles.roleSelected : ""}
                                 onClick={() => selectRole(value)}
+                                disabled={submitting}
                             >
-                                <i className={`fa-solid ${icon} me-2`}></i>
-                                {label}
+                                <span className={styles.roleIcon}>
+                                    <i className={`fa-solid ${details.icon}`}></i>
+                                </span>
+                                <span>
+                                    <strong>{details.label}</strong>
+                                    <small>{value === "employee" ? "Orders & stock" : "Operations & people"}</small>
+                                </span>
+                                {role === value && (
+                                    <i className={`fa-solid fa-circle-check ${styles.roleCheck}`}></i>
+                                )}
                             </button>
                         ))}
                     </div>
 
-                    {errorMessage && (
-                        <div
-                            className="alert alert-danger py-2 px-3 mb-3 small"
-                            role="alert"
-                        >
-                            <i className="fa-solid fa-circle-exclamation me-2"></i>
-                            {errorMessage}
-                        </div>
-                    )}
-                    {lockoutSeconds > 0 && (
-                        <div className="small text-danger mb-3">
-                            Sign-in paused for {lockoutSeconds} seconds.
-                        </div>
-                    )}
+                    <form
+                        className={styles.loginForm}
+                        onSubmit={handleSubmit}
+                        key={role}
+                    >
+                        {(activeForm.feedback || activeSecurity.lockoutSeconds > 0) && (
+                            <div
+                                key={activeForm.feedbackKey}
+                                className={`${styles.feedback} ${activeSecurity.lockoutSeconds > 0 ? styles.feedbackLocked : ""}`}
+                                role="alert"
+                            >
+                                <span className={styles.feedbackIcon}>
+                                    <i className={`fa-solid ${activeSecurity.lockoutSeconds > 0 ? "fa-hourglass-half" : "fa-xmark"}`}></i>
+                                </span>
+                                <span>
+                                    <strong>
+                                        {activeSecurity.lockoutSeconds > 0
+                                            ? "Please wait"
+                                            : "Sign-in unsuccessful"}
+                                    </strong>
+                                    {activeSecurity.lockoutSeconds > 0
+                                        ? "You can update your details, but try signing in again when the pause ends."
+                                        : activeForm.feedback}
+                                </span>
+                            </div>
+                        )}
 
-                    <form onSubmit={handleSubmit}>
-                        <div className="mb-3">
-                            <label className={styles.formLabel} htmlFor="login-identifier">
-                                Email or Staff ID
+                        <div className={styles.field}>
+                            <label htmlFor={`${role}-identifier`}>
+                                {roleDetails.identifierLabel}
                             </label>
-                            <div className={styles.inputGroupCustom}>
-                                <i
-                                    className={`fa-regular fa-id-badge ${styles.iconLeft}`}
-                                ></i>
+                            <div className={styles.inputWrap}>
+                                <i className="fa-regular fa-id-badge"></i>
                                 <input
-                                    id="login-identifier"
+                                    id={`${role}-identifier`}
                                     type="text"
-                                    className={styles.formControlCustom}
-                                    placeholder="Enter your work email or staff ID"
-                                    value={identifier}
+                                    placeholder={roleDetails.placeholder}
+                                    value={activeForm.identifier}
                                     onChange={(event) =>
-                                        setIdentifier(event.target.value)
+                                        updateActiveForm("identifier", event.target.value)
                                     }
                                     autoComplete="username"
+                                    autoCapitalize="none"
+                                    spellCheck="false"
                                     maxLength={254}
                                     required
-                                    disabled={lockoutSeconds > 0 || submitting}
+                                    disabled={inputDisabled}
                                 />
                             </div>
                         </div>
 
-                        <div className="mb-3">
-                            <label className={styles.formLabel} htmlFor="login-password">
-                                Password
-                            </label>
-                            <div className={styles.inputGroupCustom}>
-                                <i
-                                    className={`fa-solid fa-lock ${styles.iconLeft}`}
-                                ></i>
+                        <div className={styles.field}>
+                            <label htmlFor={`${role}-password`}>Password</label>
+                            <div className={styles.inputWrap}>
+                                <i className="fa-solid fa-lock"></i>
                                 <input
-                                    id="login-password"
+                                    id={`${role}-password`}
                                     type={showPassword ? "text" : "password"}
-                                    className={styles.formControlCustom}
                                     placeholder="Enter your password"
-                                    value={password}
+                                    value={activeForm.password}
                                     onChange={(event) =>
-                                        setPassword(event.target.value)
+                                        updateActiveForm("password", event.target.value)
                                     }
                                     autoComplete="current-password"
                                     maxLength={128}
                                     required
-                                    disabled={lockoutSeconds > 0 || submitting}
+                                    disabled={inputDisabled}
                                 />
                                 <button
                                     type="button"
-                                    className={styles.btnEye}
+                                    className={styles.passwordToggle}
                                     onClick={() =>
                                         setShowPassword((visible) => !visible)
                                     }
-                                    aria-label={
-                                        showPassword
-                                            ? "Hide password"
-                                            : "Show password"
-                                    }
-                                    disabled={lockoutSeconds > 0}
+                                    aria-label={showPassword ? "Hide password" : "Show password"}
+                                    disabled={submitting}
                                 >
-                                    <i
-                                        className={`fa-regular ${showPassword ? "fa-eye-slash" : "fa-eye"}`}
-                                    ></i>
+                                    <i className={`fa-regular ${showPassword ? "fa-eye-slash" : "fa-eye"}`}></i>
                                 </button>
                             </div>
                         </div>
 
-                        <div className="small text-muted mb-3">
-                            Failed attempts: {failedAttempts} of {MAX_ATTEMPTS}
-                        </div>
+                        {activeSecurity.lockoutSeconds > 0 && (
+                            <div className={styles.lockoutTrack} aria-hidden="true">
+                                <span
+                                    style={{
+                                        width: `${100 - (activeSecurity.lockoutSeconds / LOCKOUT_SECONDS) * 100}%`,
+                                    }}
+                                ></span>
+                            </div>
+                        )}
+
                         <button
                             type="submit"
-                            className={`${styles.btnLogin} w-100 mb-3`}
-                            disabled={lockoutSeconds > 0 || submitting}
+                            className={styles.loginButton}
+                            disabled={submitDisabled}
                         >
-                            {submitting ? "Signing in..." : "Sign In"}
-                            <i className="fa-solid fa-arrow-right ms-2"></i>
+                            {submitting ? (
+                                <>
+                                    <span className={styles.spinner}></span>
+                                    Checking access...
+                                </>
+                            ) : activeSecurity.lockoutSeconds > 0 ? (
+                                "Sign-in paused"
+                            ) : (
+                                <>
+                                    Sign in as {roleDetails.label}
+                                    <i className="fa-solid fa-arrow-right"></i>
+                                </>
+                            )}
                         </button>
                     </form>
 
-                    <div className={`${styles.demoBar} mb-3`}>
-                        Development test account details are listed in{" "}
-                        <strong>backend/.env.example</strong>. Seed them with{" "}
-                        <strong>npm run seed:dev</strong>.
-                    </div>
-                    <div className={styles.infoAlert}>
-                        <i className="fa-solid fa-shield-halved mt-1"></i>
-                        <p className="m-0">
-                            Staff access is verified by the server. Admins, and
-                            any staff with an enrolled face, complete a face
-                            check after signing in.
-                        </p>
+                    <div className={styles.securityNote}>
+                        <i className="fa-solid fa-shield-halved"></i>
+                        <span>
+                            <strong>Protected staff access</strong>
+                            Credentials are verified securely. Some accounts also require Face ID.
+                        </span>
                     </div>
                 </section>
+
+                <p className={styles.supportText}>
+                    Having trouble signing in? Contact your store administrator.
+                </p>
             </main>
         </div>
     );

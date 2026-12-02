@@ -5,8 +5,6 @@ import { useAuth } from "../../context/AuthContext";
 import { passwordError } from "../../lib/validation";
 import styles from "./AdminManageUsers.module.css";
 
-const STATIONS = ["Counter 1", "Counter 2", "Kitchen & Stock"];
-
 function FaceStatus({ account }) {
     return (
         <span
@@ -59,26 +57,76 @@ function Modal({ title, children, onClose, busy = false, closing = false }) {
     );
 }
 
-function ActivityTable({ columns, entries, emptyText, renderRow }) {
+function ActivityTable({
+    columns,
+    entries,
+    emptyText,
+    renderRow,
+    pageSize = Number.POSITIVE_INFINITY,
+}) {
+    const [page, setPage] = useState(1);
+    const pageCount = Math.max(1, Math.ceil(entries.length / pageSize));
+    const currentPage = Math.min(page, pageCount);
+    const paginated = Number.isFinite(pageSize);
+    const pageStart = paginated ? (currentPage - 1) * pageSize : 0;
+    const visibleEntries =
+        paginated ? entries.slice(pageStart, pageStart + pageSize) : entries;
+
     return (
-        <div className="table-responsive">
-            <table className={styles.activityTable}>
-                <thead>
-                    <tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr>
-                </thead>
-                <tbody>
-                    {entries.map(renderRow)}
-                    {entries.length === 0 && (
-                        <tr>
-                            <td colSpan={columns.length} className={styles.emptyState}>
-                                <i className="fa-regular fa-folder-open"></i>
-                                <span>{emptyText}</span>
-                            </td>
-                        </tr>
-                    )}
-                </tbody>
-            </table>
-        </div>
+        <>
+            <div className="table-responsive">
+                <table className={styles.activityTable}>
+                    <thead>
+                        <tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr>
+                    </thead>
+                    <tbody>
+                        {visibleEntries.map(renderRow)}
+                        {visibleEntries.length === 0 && (
+                            <tr>
+                                <td colSpan={columns.length} className={styles.emptyState}>
+                                    <i className="fa-regular fa-folder-open"></i>
+                                    <span>{emptyText}</span>
+                                </td>
+                            </tr>
+                        )}
+                    </tbody>
+                </table>
+            </div>
+            {paginated && entries.length > 0 && (
+                <div className={styles.tablePagination}>
+                    <span>
+                        Showing {pageStart + 1}-
+                        {Math.min(pageStart + pageSize, entries.length)} of{" "}
+                        {entries.length}
+                    </span>
+                    <div>
+                        <button
+                            type="button"
+                            onClick={() =>
+                                setPage(Math.max(1, currentPage - 1))
+                            }
+                            disabled={currentPage === 1}
+                            aria-label="Previous activity page"
+                        >
+                            <i className="fa-solid fa-chevron-left"></i>
+                        </button>
+                        <span>
+                            Page {currentPage} of {pageCount}
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() =>
+                                setPage(Math.min(pageCount, currentPage + 1))
+                            }
+                            disabled={currentPage === pageCount}
+                            aria-label="Next activity page"
+                        >
+                            <i className="fa-solid fa-chevron-right"></i>
+                        </button>
+                    </div>
+                </div>
+            )}
+        </>
     );
 }
 
@@ -101,7 +149,6 @@ export default function AdminManageUsers() {
         name: "",
         email: "",
         phone: "",
-        station: STATIONS[0],
         password: "",
     });
     const [notice, setNotice] = useState("");
@@ -129,8 +176,7 @@ export default function AdminManageUsers() {
                 !query ||
                 employee.fullName.toLowerCase().includes(query) ||
                 employee.email.toLowerCase().includes(query) ||
-                (employee.employeeCode || "").toLowerCase().includes(query) ||
-                (employee.station || "").toLowerCase().includes(query);
+                (employee.employeeCode || "").toLowerCase().includes(query);
             const matchesStatus =
                 statusFilter === "all" ||
                 (statusFilter === "active" && employee.active) ||
@@ -181,7 +227,6 @@ export default function AdminManageUsers() {
                 fullName: newEmployee.name.trim(),
                 email: newEmployee.email.trim(),
                 phone: newEmployee.phone.trim(),
-                station: newEmployee.station,
                 password: newEmployee.password,
             });
             setNotice(`Employee account created for ${newEmployee.name.trim()}.`);
@@ -191,7 +236,6 @@ export default function AdminManageUsers() {
                     name: "",
                     email: "",
                     phone: "",
-                    station: STATIONS[0],
                     password: "",
                 });
             });
@@ -232,7 +276,6 @@ export default function AdminManageUsers() {
                 fullName: editEmployeeForm.name.trim(),
                 email: editEmployeeForm.email.trim(),
                 phone: editEmployeeForm.phone.trim(),
-                station: editEmployeeForm.station,
             });
             setNotice(`Employee details updated for ${editEmployeeForm.name.trim()}.`);
             closeModal(() => {
@@ -333,7 +376,6 @@ export default function AdminManageUsers() {
             name: employee.fullName,
             email: employee.email,
             phone: employee.phone,
-            station: employee.station || STATIONS[0],
         });
         setError("");
     };
@@ -413,7 +455,7 @@ export default function AdminManageUsers() {
                                 <span className="visually-hidden">Search employees</span>
                                 <input
                                     type="search"
-                                    placeholder="Search name, email, ID, station"
+                                    placeholder="Search name, email, or ID"
                                     value={search}
                                     onChange={(event) => setSearch(event.target.value)}
                                 />
@@ -446,7 +488,6 @@ export default function AdminManageUsers() {
                                     <p>{employee.email}</p>
                                     <div className={styles.employeeMeta}>
                                         <span><i className="fa-solid fa-id-badge"></i>{employee.employeeCode || employee.id}</span>
-                                        <span><i className="fa-solid fa-location-dot"></i>{employee.station || "Unassigned"}</span>
                                         <span><i className="fa-regular fa-clock"></i>{employee.lastLogin}</span>
                                     </div>
                                 </div>
@@ -616,6 +657,7 @@ export default function AdminManageUsers() {
                     <ActivityTable
                         columns={["Date & time", "Account", "Role", "Activity"]}
                         entries={verificationLogs}
+                        pageSize={10}
                         emptyText="No sign-in activity recorded yet."
                         renderRow={(entry) => (
                             <tr key={entry.id}>
@@ -646,7 +688,7 @@ export default function AdminManageUsers() {
                     closing={modalClosing}
                 >
                     <p className={styles.modalIntro}>
-                        Create a secure employee login and assign their work station.
+                        Create a secure employee login.
                     </p>
                     <form onSubmit={handleCreateEmployee} className={styles.modalForm}>
                         <div className={styles.formGrid}>
@@ -682,15 +724,6 @@ export default function AdminManageUsers() {
                                     maxLength={40}
                                     autoComplete="tel"
                                 />
-                            </label>
-                            <label>
-                                <span>Assigned station</span>
-                                <select
-                                    value={newEmployee.station}
-                                    onChange={(event) => updateNewEmployee("station", event.target.value)}
-                                >
-                                    {STATIONS.map((station) => <option key={station}>{station}</option>)}
-                                </select>
                             </label>
                         </div>
                         <label>
@@ -760,15 +793,6 @@ export default function AdminManageUsers() {
                                 onChange={(event) => setEditEmployeeForm((current) => ({ ...current, phone: event.target.value }))}
                                 maxLength={40}
                             />
-                        </label>
-                        <label>
-                            <span>Assigned station</span>
-                            <select
-                                value={editEmployeeForm.station}
-                                onChange={(event) => setEditEmployeeForm((current) => ({ ...current, station: event.target.value }))}
-                            >
-                                {STATIONS.map((station) => <option key={station}>{station}</option>)}
-                            </select>
                         </label>
                         <button type="submit" className={styles.primaryButton} disabled={busyAction === "edit"}>
                             {busyAction === "edit" ? "Saving..." : "Save employee details"}

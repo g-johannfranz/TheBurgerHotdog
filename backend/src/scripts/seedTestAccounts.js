@@ -32,7 +32,6 @@ const testAccounts = [
         ),
         employeeCode: "ADM-001",
         fullName: "Jordan Santos",
-        station: "Main Branch",
     },
     {
         role: "employee",
@@ -46,7 +45,6 @@ const testAccounts = [
         ),
         employeeCode: "EMP-101",
         fullName: "Alex Rivera",
-        station: "Counter 1",
     },
 ];
 
@@ -88,7 +86,6 @@ for (const account of testAccounts) {
                 role: account.role,
                 full_name: account.fullName,
                 email: account.email,
-                station: account.station,
                 is_active: true,
             },
             { onConflict: "id" },

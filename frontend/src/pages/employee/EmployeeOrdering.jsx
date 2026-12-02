@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useEmployeeData } from "../../context/EmployeeDataContext";
 import { getPaymentMethodLabel } from "../../lib/paymentLabels";
 import { numericInputProps } from "../../lib/validation";
-import { MENU_CATEGORIES } from "../../lib/mockStoreData";
 import styles from "./EmployeeOrdering.module.css";
 
 const ACTIVE_STATUSES = ["Pending Payment", "Preparing", "Ready"];
@@ -12,6 +12,28 @@ const peso = (value) =>
         minimumFractionDigits: 0,
         maximumFractionDigits: 2,
     })}`;
+
+function animateControlFeedback(element, clientX, clientY) {
+    if (!element || element.disabled) return;
+    const bounds = element.getBoundingClientRect();
+    const x =
+        clientX === undefined
+            ? bounds.width / 2
+            : Math.max(0, Math.min(bounds.width, clientX - bounds.left));
+    const y =
+        clientY === undefined
+            ? bounds.height / 2
+            : Math.max(0, Math.min(bounds.height, clientY - bounds.top));
+    element.style.setProperty("--feedback-x", `${x}px`);
+    element.style.setProperty("--feedback-y", `${y}px`);
+    element.classList.remove(styles.controlPressed);
+    void element.offsetWidth;
+    element.classList.add(styles.controlPressed);
+    window.setTimeout(
+        () => element.classList.remove(styles.controlPressed),
+        520,
+    );
+}
 
 function OrderStatus({ status }) {
     const statusClass = {
@@ -30,11 +52,13 @@ function OrderStatus({ status }) {
 
 export default function EmployeeOrdering({ initialWorkspace = "register" }) {
     const searchRef = useRef(null);
+    const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
     const {
         menuWithAvailability,
+        menuCategories,
         addOnOptions,
         orders,
-        preferences,
         loading,
         refreshData,
         completeOrderPayment,
@@ -42,10 +66,8 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
         confirmOrderPayment,
     } = useEmployeeData();
 
-    const [workspace, setWorkspace] = useState(initialWorkspace);
-    const [diningMode, setDiningMode] = useState(
-        preferences.defaultDiningMode || "Dine-In",
-    );
+    const workspace = initialWorkspace;
+    const [diningMode, setDiningMode] = useState("Dine-In");
     const [selectedCategory, setSelectedCategory] = useState("All");
     const [searchQuery, setSearchQuery] = useState("");
     const [cart, setCart] = useState([]);
@@ -53,6 +75,7 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
     const [customQty, setCustomQty] = useState(1);
     const [selectedAddOns, setSelectedAddOns] = useState([]);
     const [customNote, setCustomNote] = useState("");
+    const [closingModal, setClosingModal] = useState("");
 
     const [checkoutOpen, setCheckoutOpen] = useState(false);
     const [paymentMethod, setPaymentMethod] = useState("Cash");
@@ -65,13 +88,25 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
     const [pendingOnlinePayment, setPendingOnlinePayment] = useState(null);
     const [completedOrder, setCompletedOrder] = useState(null);
 
-    const [queueFilter, setQueueFilter] = useState("Active");
+    const [queueFilter, setQueueFilter] = useState(() => {
+        const requestedFilter = searchParams.get("filter");
+        return [
+            "Active",
+            "Needs payment",
+            "Preparing",
+            "Ready",
+            "Completed",
+        ].includes(requestedFilter)
+            ? requestedFilter
+            : "Active";
+    });
     const [incomingCashReceived, setIncomingCashReceived] = useState({});
     const [busyOrderId, setBusyOrderId] = useState("");
     const [queueError, setQueueError] = useState("");
     const [refreshing, setRefreshing] = useState(false);
 
     useEffect(() => {
+        if (workspace !== "register") return undefined;
         const focusSearch = (event) => {
             if (
                 event.key !== "/" ||
@@ -85,22 +120,24 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
                 return;
             }
             event.preventDefault();
-            setWorkspace("register");
             window.requestAnimationFrame(() => searchRef.current?.focus());
         };
 
         window.addEventListener("keydown", focusSearch);
         return () => window.removeEventListener("keydown", focusSearch);
-    }, []);
+    }, [workspace]);
 
     const categories = useMemo(() => {
         const usedCategories = new Set(
             menuWithAvailability.map((item) => item.category),
         );
-        return MENU_CATEGORIES.filter(
-            (category) => category === "All" || usedCategories.has(category),
-        );
-    }, [menuWithAvailability]);
+        return [
+            { name: "All", icon: "fa-border-all" },
+            ...menuCategories.filter((category) =>
+                usedCategories.has(category.name),
+            ),
+        ];
+    }, [menuCategories, menuWithAvailability]);
 
     const filteredMenu = useMemo(() => {
         const query = searchQuery.trim().toLowerCase();
@@ -161,6 +198,21 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
             );
     }, [orders, queueFilter]);
 
+    useEffect(() => {
+        if (workspace !== "queue") return;
+        const orderRecordId = searchParams.get("order");
+        if (!orderRecordId) return;
+        const order = queueOrders.find(
+            (item) => item.recordId === orderRecordId,
+        );
+        if (!order) return;
+        window.requestAnimationFrame(() => {
+            document
+                .getElementById(`live-order-${orderRecordId}`)
+                ?.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+    }, [queueOrders, searchParams, workspace]);
+
     const quantityInCart = (menuId) =>
         cart
             .filter((item) => item.menuId === menuId)
@@ -201,10 +253,24 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
 
     const openCustomizer = (item) => {
         if (!item.available) return;
+        setClosingModal("");
         setCustomizingItem(item);
         setCustomQty(1);
         setSelectedAddOns([]);
         setCustomNote("");
+    };
+
+    const closeModalWithAnimation = (modalName, close) => {
+        if (closingModal) return;
+        setClosingModal(modalName);
+        window.setTimeout(() => {
+            close();
+            setClosingModal("");
+        }, 220);
+    };
+
+    const closeCustomizer = () => {
+        closeModalWithAnimation("customizer", () => setCustomizingItem(null));
     };
 
     const customUnitPrice = useMemo(() => {
@@ -223,7 +289,7 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
             customizingItem.servingsLeft - quantityInCart(customizingItem.id);
         const quantity = Math.min(customQty, available);
         if (quantity <= 0) {
-            setCustomizingItem(null);
+            closeCustomizer();
             return;
         }
         const addOnLabels = selectedAddOns
@@ -250,7 +316,7 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
                 modifierCodes: selectedAddOns,
             },
         ]);
-        setCustomizingItem(null);
+        closeCustomizer();
     };
 
     const updateQuantity = (lineId, delta) => {
@@ -283,8 +349,10 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
 
     const clearCart = () => {
         setCart([]);
+        setDiningMode("Dine-In");
         setPaymentError("");
         setCheckoutOpen(false);
+        setClosingModal("");
         setAmountTendered("");
         setCustomerName("");
         setCustomerPhone("");
@@ -299,6 +367,7 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
         setPaymentError("");
         setPendingOnlinePayment(null);
         setCompletedOrder(null);
+        setClosingModal("");
         setCheckoutOpen(true);
     };
 
@@ -353,22 +422,26 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
     };
 
     const finishOrder = () => {
-        setCompletedOrder(null);
-        setPendingOnlinePayment(null);
-        clearCart();
+        closeModalWithAnimation("checkout", () => {
+            setCompletedOrder(null);
+            setPendingOnlinePayment(null);
+            clearCart();
+        });
     };
 
     const parkPendingOnlineOrder = () => {
         setPendingOnlinePayment(null);
         clearCart();
-        setWorkspace("queue");
         setQueueFilter("Needs payment");
+        navigate("/employee/live-orders");
     };
 
     const closeCheckout = () => {
         if (processingPayment || pendingOnlinePayment) return;
-        setCheckoutOpen(false);
-        setPaymentError("");
+        closeModalWithAnimation("checkout", () => {
+            setCheckoutOpen(false);
+            setPaymentError("");
+        });
     };
 
     const refreshOrders = async () => {
@@ -449,45 +522,40 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
     }, [pendingOnlinePayment, refreshData]);
 
     return (
-        <div className={styles.posShell}>
+        <div
+            className={styles.posShell}
+            onPointerDownCapture={(event) => {
+                animateControlFeedback(
+                    event.target.closest("button, a"),
+                    event.clientX,
+                    event.clientY,
+                );
+            }}
+            onKeyDownCapture={(event) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                animateControlFeedback(event.target.closest("button, a"));
+            }}
+        >
             <header className={styles.pageHeader}>
                 <div>
                     <span className={styles.eyebrow}>Counter operations</span>
-                    <h1>Employee POS</h1>
+                    <h1>
+                        {workspace === "queue"
+                            ? "Live Orders"
+                            : "Employee POS"}
+                    </h1>
                     <p>
-                        Fast entry for walk-ins while kiosk orders flow through
-                        the same live queue.
+                        {workspace === "queue"
+                            ? "Confirm payments and move kiosk and counter orders through the kitchen."
+                            : "Fast entry for walk-ins with automatic inventory and payment handling."}
                     </p>
                 </div>
-                <div className={styles.workspaceSwitch} role="tablist">
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={workspace === "register"}
-                        className={
-                            workspace === "register" ? styles.selectedTab : ""
-                        }
-                        onClick={() => setWorkspace("register")}
-                    >
-                        <i className="fa-solid fa-cash-register"></i>
-                        Register
-                    </button>
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={workspace === "queue"}
-                        className={
-                            workspace === "queue" ? styles.selectedTab : ""
-                        }
-                        onClick={() => setWorkspace("queue")}
-                    >
-                        <i className="fa-solid fa-bell-concierge"></i>
-                        Live orders
-                        {activeOrders.length > 0 && (
-                            <span>{activeOrders.length}</span>
-                        )}
-                    </button>
-                </div>
+                {workspace === "queue" && (
+                    <span className={styles.liveQueuePill}>
+                        <i className="fa-solid fa-signal"></i>
+                        {activeOrders.length} active
+                    </span>
+                )}
             </header>
 
             {workspace === "register" ? (
@@ -536,18 +604,19 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
                         <div className={styles.categoryRail}>
                             {categories.map((category) => (
                                 <button
-                                    key={category}
+                                    key={category.name}
                                     type="button"
                                     className={
-                                        selectedCategory === category
+                                        selectedCategory === category.name
                                             ? styles.activeCategory
                                             : ""
                                     }
                                     onClick={() =>
-                                        setSelectedCategory(category)
+                                        setSelectedCategory(category.name)
                                     }
                                 >
-                                    {category}
+                                    <i className={`fa-solid ${category.icon}`} />
+                                    {category.name}
                                 </button>
                             ))}
                         </div>
@@ -559,7 +628,7 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
                             </div>
                         ) : filteredMenu.length ? (
                             <div className={styles.productGrid}>
-                                {filteredMenu.map((item) => {
+                                {filteredMenu.map((item, index) => {
                                     const inCart = quantityInCart(item.id);
                                     const atLimit =
                                         inCart >= item.servingsLeft;
@@ -571,6 +640,7 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
                                                     ? styles.unavailableCard
                                                     : ""
                                             }`}
+                                            style={{ "--card-index": index }}
                                         >
                                             <button
                                                 type="button"
@@ -894,6 +964,7 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
                                 return (
                                     <article
                                         key={order.id}
+                                        id={`live-order-${order.recordId}`}
                                         className={styles.liveOrderCard}
                                     >
                                         <div className={styles.liveOrderHeader}>
@@ -1081,16 +1152,22 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
 
             {customizingItem && (
                 <div
-                    className={styles.modalBackdrop}
+                    className={`${styles.modalBackdrop} ${
+                        closingModal === "customizer" ? styles.modalClosing : ""
+                    }`}
                     role="presentation"
                     onMouseDown={(event) => {
                         if (event.target === event.currentTarget) {
-                            setCustomizingItem(null);
+                            closeCustomizer();
                         }
                     }}
                 >
                     <section
-                        className={styles.modal}
+                        className={`${styles.modal} ${
+                            closingModal === "customizer"
+                                ? styles.modalClosing
+                                : ""
+                        }`}
                         role="dialog"
                         aria-modal="true"
                         aria-labelledby="customize-title"
@@ -1105,7 +1182,7 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
                             <button
                                 type="button"
                                 aria-label="Close customization"
-                                onClick={() => setCustomizingItem(null)}
+                                onClick={closeCustomizer}
                             >
                                 <i className="fa-solid fa-xmark"></i>
                             </button>
@@ -1194,24 +1271,6 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
                                 }
                             />
                         </label>
-                        <label className={styles.emailColumn}>
-                            <span>Email for receipt (optional)</span>
-                            <input
-                                type="email"
-                                autoComplete="email"
-                                placeholder="customer@example.com"
-                                disabled={
-                                    processingPayment ||
-                                    Boolean(pendingOnlinePayment)
-                                }
-                                value={customerEmail}
-                                onChange={(event) =>
-                                    setCustomerEmail(
-                                        event.target.value,
-                                    )
-                                }
-                            />
-                        </label>
                         <button
                             type="button"
                             className={styles.modalPrimary}
@@ -1224,9 +1283,17 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
             )}
 
             {checkoutOpen && (
-                <div className={styles.modalBackdrop}>
+                <div
+                    className={`${styles.modalBackdrop} ${
+                        closingModal === "checkout" ? styles.modalClosing : ""
+                    }`}
+                >
                     <section
-                        className={`${styles.modal} ${styles.checkoutModal}`}
+                        className={`${styles.modal} ${styles.checkoutModal} ${
+                            closingModal === "checkout"
+                                ? styles.modalClosing
+                                : ""
+                        }`}
                         role="dialog"
                         aria-modal="true"
                         aria-labelledby="checkout-title"
@@ -1320,6 +1387,24 @@ export default function EmployeeOrdering({ initialWorkspace = "register" }) {
                                             value={customerPhone}
                                             onChange={(event) =>
                                                 setCustomerPhone(
+                                                    event.target.value,
+                                                )
+                                            }
+                                        />
+                                    </label>
+                                    <label className={styles.emailColumn}>
+                                        <span>Email for receipt (optional)</span>
+                                        <input
+                                            type="email"
+                                            autoComplete="email"
+                                            placeholder="customer@example.com"
+                                            disabled={
+                                                processingPayment ||
+                                                Boolean(pendingOnlinePayment)
+                                            }
+                                            value={customerEmail}
+                                            onChange={(event) =>
+                                                setCustomerEmail(
                                                     event.target.value,
                                                 )
                                             }

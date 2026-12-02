@@ -46,7 +46,8 @@
 }
 
 .sidebarCollapsed .navItem,
-.sidebarCollapsed .logoutBtn {
+.sidebarCollapsed .logoutBtn,
+.sidebarCollapsed .customerOrderingLink {
     justify-content: center;
     padding-right: 0;
     padding-left: 0;
@@ -182,8 +183,44 @@
 }
 
 .logoutWrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
     padding: 16px 14px;
     border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.customerOrderingLink {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 14px;
+    border: 1px solid rgb(230 168 46 / 45%);
+    border-radius: 10px;
+    color: var(--brand-primary);
+    background: rgb(230 168 46 / 8%);
+    text-decoration: none;
+    font-size: 0.88rem;
+    font-weight: 700;
+    transition:
+        color 0.18s ease,
+        background-color 0.18s ease,
+        border-color 0.18s ease,
+        transform 0.18s ease;
+}
+
+.customerOrderingLink:hover,
+.customerOrderingLink.active {
+    color: var(--brand-dark);
+    background-color: var(--brand-primary);
+    border-color: var(--brand-primary);
+    transform: translateY(-1px);
+}
+
+.customerOrderingLink i {
+    width: 20px;
+    flex: 0 0 auto;
+    text-align: center;
 }
 
 .logoutBtn {
@@ -254,7 +291,7 @@
     cursor: pointer;
 }
 
-.stationPill {
+.workspacePill {
     display: inline-flex;
     align-items: center;
     gap: 8px;

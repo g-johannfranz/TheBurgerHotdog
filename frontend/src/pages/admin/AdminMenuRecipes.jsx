@@ -1,22 +1,79 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAdminData } from "../../context/AdminDataContext";
+import { MENU_ICONS } from "../../lib/menuIcons";
 import { numericInputProps } from "../../lib/validation";
 import styles from "./AdminMenuRecipes.module.css";
 
-const MENU_CATEGORIES = [
-    "Burgers",
-    "Hotdogs",
-    "Combos",
-    "Sides",
-    "Drinks and Add-Ons",
-];
+function IconPicker({ value, onChange, label }) {
+    return (
+        <fieldset className={styles.iconPicker}>
+            <legend>{label}</legend>
+            <div className={styles.iconChoices}>
+                {MENU_ICONS.map(([icon, name]) => (
+                    <button
+                        type="button"
+                        key={icon}
+                        className={value === icon ? styles.iconChoiceActive : ""}
+                        aria-label={`Use ${name} icon`}
+                        aria-pressed={value === icon}
+                        title={name}
+                        onClick={() => onChange(icon)}
+                    >
+                        <i className={`fa-solid ${icon}`} />
+                        <span>{name}</span>
+                    </button>
+                ))}
+            </div>
+        </fieldset>
+    );
+}
+
+function MenuItemModal({ children, closing, onClose }) {
+    return (
+        <div
+            className={`${styles.modalBackdrop} ${
+                closing ? styles.modalBackdropClosing : ""
+            }`}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="menu-item-modal-title"
+            onMouseDown={(event) => {
+                if (event.target === event.currentTarget) onClose();
+            }}
+        >
+            <div
+                className={`${styles.modalBox} ${
+                    closing ? styles.modalBoxClosing : ""
+                }`}
+            >
+                <div className={styles.modalHeader}>
+                    <div>
+                        <span className={styles.modalEyebrow}>New catalog item</span>
+                        <h2 id="menu-item-modal-title">Create a menu item</h2>
+                    </div>
+                    <button
+                        type="button"
+                        className={styles.closeButton}
+                        onClick={onClose}
+                        aria-label="Close add menu item modal"
+                    >
+                        <i className="fa-solid fa-xmark" />
+                    </button>
+                </div>
+                {children}
+            </div>
+        </div>
+    );
+}
 
 export default function AdminMenuRecipes() {
     const {
         ingredients,
         menuWithStock,
+        menuCategories,
         saveMenuRecipe,
         addMenuItem,
+        addMenuCategory,
         updateMenuItem,
     } = useAdminData();
 
@@ -24,8 +81,13 @@ export default function AdminMenuRecipes() {
     const [search, setSearch] = useState("");
     const [showCreate, setShowCreate] = useState(false);
     const [newName, setNewName] = useState("");
-    const [newCategory, setNewCategory] = useState("Burgers");
+    const [newCategory, setNewCategory] = useState("");
+    const [newIcon, setNewIcon] = useState("fa-burger");
     const [newDescription, setNewDescription] = useState("");
+    const [showCategoryCreate, setShowCategoryCreate] = useState(false);
+    const [categoryName, setCategoryName] = useState("");
+    const [categoryIcon, setCategoryIcon] = useState("fa-utensils");
+    const [modalClosing, setModalClosing] = useState(false);
     const [ingredientId, setIngredientId] = useState("");
     const [ingredientQuantity, setIngredientQuantity] = useState("1");
     const [price, setPrice] = useState("");
@@ -33,6 +95,7 @@ export default function AdminMenuRecipes() {
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
+    const closeTimerRef = useRef(null);
 
     const selected = useMemo(
         () =>
@@ -51,6 +114,47 @@ export default function AdminMenuRecipes() {
     const configuredRecipes = menuWithStock.filter(
         (item) => item.recipe?.length,
     ).length;
+    const availableNewCategory =
+        newCategory || menuCategories[0]?.name || "";
+    const availableNewIcon =
+        newCategory || !menuCategories.length
+            ? newIcon
+            : menuCategories[0].icon;
+
+    const closeCreate = () => {
+        if (modalClosing) return;
+        setModalClosing(true);
+        closeTimerRef.current = window.setTimeout(() => {
+            setShowCreate(false);
+            setShowCategoryCreate(false);
+            setModalClosing(false);
+        }, 160);
+    };
+
+    useEffect(() => {
+        if (!showCreate) return undefined;
+        const handleKeyDown = (event) => {
+            if (event.key === "Escape" && !busy) closeCreate();
+        };
+        document.addEventListener("keydown", handleKeyDown);
+        return () => document.removeEventListener("keydown", handleKeyDown);
+    });
+
+    useEffect(
+        () => () => {
+            if (closeTimerRef.current) {
+                window.clearTimeout(closeTimerRef.current);
+            }
+        },
+        [],
+    );
+
+    const openCreate = () => {
+        if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+        setModalClosing(false);
+        setShowCreate(true);
+        setError("");
+    };
 
     const selectItem = (itemId) => {
         setSelectedId(itemId);
@@ -70,18 +174,43 @@ export default function AdminMenuRecipes() {
         try {
             const created = await addMenuItem({
                 name: newName.trim(),
-                category: newCategory,
+                category: availableNewCategory,
                 description: newDescription.trim(),
                 price: 0,
                 active: false,
+                icon: availableNewIcon,
             });
             setSelectedId(created.id);
-            setShowCreate(false);
+            closeCreate();
             setNewName("");
             setNewDescription("");
             setEditingPriceFor(created.id);
             setPrice("");
             setMessage("Menu item created. Add its ingredients, then set the selling price.");
+        } catch (requestError) {
+            setError(requestError.message);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const createCategory = async () => {
+        if (!categoryName.trim()) {
+            setError("Enter a name for the new category.");
+            return;
+        }
+        setBusy(true);
+        setError("");
+        try {
+            const created = await addMenuCategory({
+                name: categoryName.trim(),
+                icon: categoryIcon,
+            });
+            setNewCategory(created.name);
+            setNewIcon(created.icon);
+            setCategoryName("");
+            setShowCategoryCreate(false);
+            setMessage(`Category "${created.name}" created.`);
         } catch (requestError) {
             setError(requestError.message);
         } finally {
@@ -194,10 +323,10 @@ export default function AdminMenuRecipes() {
                 <button
                     type="button"
                     className={styles.primaryButton}
-                    onClick={() => setShowCreate((current) => !current)}
+                    onClick={openCreate}
                 >
-                    <i className={`fa-solid ${showCreate ? "fa-xmark" : "fa-plus"}`} />
-                    {showCreate ? "Close" : "Add Menu Item"}
+                    <i className="fa-solid fa-plus" />
+                    Add Menu Item
                 </button>
             </header>
 
@@ -217,15 +346,17 @@ export default function AdminMenuRecipes() {
             {error && <div className={styles.error} role="alert">{error}</div>}
 
             {showCreate && (
-                <form className={styles.createCard} onSubmit={createItem}>
-                    <div className={styles.createIntro}>
-                        <span className={styles.stepNumber}>1</span>
-                        <div>
-                            <h2>Create the menu item</h2>
-                            <p>It will stay as a draft until ingredients and price are complete.</p>
-                        </div>
-                    </div>
-                    <div className={styles.createFields}>
+                <MenuItemModal
+                    closing={modalClosing}
+                    onClose={() => {
+                        if (!busy) closeCreate();
+                    }}
+                >
+                    <form className={styles.createForm} onSubmit={createItem}>
+                        <p className={styles.modalIntro}>
+                            The item stays hidden until its recipe and selling
+                            price are complete.
+                        </p>
                         <label>
                             Item name
                             <input
@@ -237,16 +368,89 @@ export default function AdminMenuRecipes() {
                             />
                         </label>
                         <label>
-                            Category
-                            <select
-                                value={newCategory}
-                                onChange={(event) => setNewCategory(event.target.value)}
-                            >
-                                {MENU_CATEGORIES.map((category) => (
-                                    <option key={category}>{category}</option>
-                                ))}
-                            </select>
+                            <span className={styles.labelRow}>
+                                <span>Category</span>
+                                <button
+                                    type="button"
+                                    className={styles.textButton}
+                                    onClick={() =>
+                                        setShowCategoryCreate((current) => !current)
+                                    }
+                                >
+                                    <i className={`fa-solid ${showCategoryCreate ? "fa-xmark" : "fa-plus"}`} />
+                                    {showCategoryCreate ? "Cancel" : "New category"}
+                                </button>
+                            </span>
+                            <div className={styles.selectWithIcon}>
+                                <i
+                                    className={`fa-solid ${
+                                        menuCategories.find(
+                                            (category) =>
+                                                category.name ===
+                                                availableNewCategory,
+                                        )?.icon || "fa-utensils"
+                                    }`}
+                                />
+                                <select
+                                    value={availableNewCategory}
+                                    onChange={(event) => {
+                                        const category = menuCategories.find(
+                                            (entry) =>
+                                                entry.name === event.target.value,
+                                        );
+                                        setNewCategory(event.target.value);
+                                        if (category) setNewIcon(category.icon);
+                                    }}
+                                    disabled={!menuCategories.length}
+                                    required
+                                >
+                                    {!menuCategories.length && (
+                                        <option value="">
+                                            Create a category first
+                                        </option>
+                                    )}
+                                    {menuCategories.map((category) => (
+                                        <option
+                                            key={category.id}
+                                            value={category.name}
+                                        >
+                                            {category.name}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
                         </label>
+
+                        {showCategoryCreate && (
+                            <div className={styles.categoryCreator}>
+                                <label>
+                                    Category name
+                                    <input
+                                        value={categoryName}
+                                        onChange={(event) =>
+                                            setCategoryName(event.target.value)
+                                        }
+                                        placeholder="e.g. Desserts"
+                                        maxLength={80}
+                                    />
+                                </label>
+                                <IconPicker
+                                    label="Choose a category icon"
+                                    value={categoryIcon}
+                                    onChange={setCategoryIcon}
+                                />
+                                <button
+                                    type="button"
+                                    className={styles.secondaryButton}
+                                    onClick={createCategory}
+                                    disabled={busy}
+                                >
+                                    <i className="fa-solid fa-circle-plus" />
+                                    Create Category
+                                </button>
+                            </div>
+                        )}
+
                         <label className={styles.descriptionField}>
                             Short description
                             <input
@@ -255,12 +459,40 @@ export default function AdminMenuRecipes() {
                                 placeholder="Optional description for staff and customers"
                             />
                         </label>
-                        <button type="submit" className={styles.darkButton} disabled={busy}>
-                            Create Draft
-                            <i className="fa-solid fa-arrow-right" />
-                        </button>
-                    </div>
-                </form>
+                        <IconPicker
+                            label="Choose an item icon"
+                            value={availableNewIcon}
+                            onChange={setNewIcon}
+                        />
+                        {error && (
+                            <div className={styles.modalError} role="alert">
+                                {error}
+                            </div>
+                        )}
+                        <div className={styles.modalActions}>
+                            <button
+                                type="button"
+                                className={styles.secondaryButton}
+                                onClick={closeCreate}
+                                disabled={busy}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                className={styles.darkButton}
+                                disabled={busy || !availableNewCategory}
+                            >
+                                {busy ? (
+                                    <i className="fa-solid fa-spinner fa-spin" />
+                                ) : (
+                                    <i className="fa-solid fa-arrow-right" />
+                                )}
+                                Create Draft
+                            </button>
+                        </div>
+                    </form>
+                </MenuItemModal>
             )}
 
             <div className={styles.workspace}>
@@ -468,7 +700,7 @@ export default function AdminMenuRecipes() {
                             <i className="fa-solid fa-utensils" />
                             <h2>Create your first menu item</h2>
                             <p>Add a draft, choose its inventory ingredients, and set its price.</p>
-                            <button type="button" className={styles.primaryButton} onClick={() => setShowCreate(true)}>
+                            <button type="button" className={styles.primaryButton} onClick={openCreate}>
                                 Add Menu Item
                             </button>
                         </div>

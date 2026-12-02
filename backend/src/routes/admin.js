@@ -21,13 +21,17 @@ import {
     strongPassword,
     uuid,
 } from "../lib/validation.js";
+import {
+    DEFAULT_MENU_ICON,
+    MENU_ICON_KEYS,
+} from "../lib/menuIcons.js";
 import { authenticate, requireRole } from "../middleware/auth.js";
 import { supabase } from "../lib/supabase.js";
 
 const router = Router();
 const channels = ["payment", "email", "sms"];
 const USER_COLUMNS =
-    "id, employee_code, role, full_name, email, phone, station, is_active, last_login_at";
+    "id, employee_code, role, full_name, email, phone, is_active, last_login_at";
 
 router.use("/admin", authenticate, requireRole("admin"));
 router.use("/employee", authenticate, requireRole("employee", "admin"));
@@ -53,11 +57,6 @@ router.post("/admin/users", async (request, response) => {
     const email = requiredEmail(request.body?.email);
     const password = strongPassword(request.body?.password);
     const phone = optionalText(request.body?.phone, 40);
-    const station = requiredString(
-        request.body?.station || "Counter 1",
-        "Assigned station",
-        { maxLength: 80 },
-    );
     const employeeCode = `EMP-${randomUUID().slice(0, 6).toUpperCase()}`;
 
     const { data, error } = await supabase.auth.admin.createUser({
@@ -82,7 +81,6 @@ router.post("/admin/users", async (request, response) => {
             full_name: fullName,
             email,
             phone: phone || null,
-            station,
             is_active: true,
         })
         .eq("id", data.user.id)
@@ -105,7 +103,7 @@ router.post("/admin/users", async (request, response) => {
         targetType: "profile",
         targetId: profile.id,
         summary: `Employee account ${profile.full_name} created.`,
-        metadata: { email, employeeCode, station },
+        metadata: { email, employeeCode },
     });
     response.status(201).json({ user: profile });
 });
@@ -123,11 +121,6 @@ router.patch("/admin/users/:profileId", async (request, response) => {
     }
     if (request.body?.phone !== undefined) {
         updates.phone = optionalText(request.body.phone, 40) || null;
-    }
-    if (request.body?.station !== undefined) {
-        updates.station = requiredString(request.body.station, "Station", {
-            maxLength: 80,
-        });
     }
     if (request.body?.isActive !== undefined) {
         if (typeof request.body.isActive !== "boolean") {
@@ -449,18 +442,24 @@ router.get("/admin/audit-logs", async (request, response) => {
 });
 
 router.get("/admin/menu-items", async (_request, response) => {
-    const [menuResult, stockResult] = await Promise.all([
+    const [menuResult, categoryResult, stockResult] = await Promise.all([
         supabase
             .from("menu_items")
             .select(
-                "id, menu_code, name, description, price, icon_key, is_featured, is_active, menu_categories(name), menu_recipes(ingredient_id, quantity_per_item, ingredients(id, name))",
+                "id, menu_code, name, description, price, icon_key, is_featured, is_active, menu_categories(name, icon_key), menu_recipes(ingredient_id, quantity_per_item, ingredients(id, name))",
             )
+            .order("name"),
+        supabase
+            .from("menu_categories")
+            .select("id, name, icon_key, display_order, is_active")
+            .order("display_order")
             .order("name"),
         supabase
             .from("ingredient_stock_summary")
             .select("id, name, quantity_on_hand"),
     ]);
     if (menuResult.error) throwDatabaseError(menuResult.error);
+    if (categoryResult.error) throwDatabaseError(categoryResult.error);
     if (stockResult.error) throwDatabaseError(stockResult.error);
 
     const stockById = buildStockMap(stockResult.data);
@@ -473,16 +472,76 @@ router.get("/admin/menu-items", async (_request, response) => {
                 code: row.menu_code,
                 name: row.name,
                 category: row.menu_categories?.name || "",
+                categoryIcon:
+                    row.menu_categories?.icon_key || DEFAULT_MENU_ICON,
                 price: Number(row.price),
                 description: row.description,
                 featured: row.is_featured,
-                icon: row.icon_key || "fa-burger",
+                icon:
+                    row.icon_key ||
+                    row.menu_categories?.icon_key ||
+                    DEFAULT_MENU_ICON,
                 active: row.is_active,
                 recipe,
                 servingsAvailable,
                 inStock: row.is_active && servingsAvailable > 0,
             };
         }),
+        categories: categoryResult.data.map((category) => ({
+            id: category.id,
+            name: category.name,
+            icon: category.icon_key || DEFAULT_MENU_ICON,
+            displayOrder: category.display_order,
+            active: category.is_active,
+        })),
+    });
+});
+
+router.post("/admin/menu-categories", async (request, response) => {
+    const name = requiredString(request.body?.name, "Category name", {
+        maxLength: 80,
+    });
+    const icon = oneOf(
+        request.body?.icon,
+        "Category icon",
+        MENU_ICON_KEYS,
+    );
+
+    const { data: latestCategory, error: orderError } = await supabase
+        .from("menu_categories")
+        .select("display_order")
+        .order("display_order", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+    if (orderError) throwDatabaseError(orderError);
+
+    const { data, error } = await supabase
+        .from("menu_categories")
+        .insert({
+            name,
+            icon_key: icon,
+            display_order: (latestCategory?.display_order || 0) + 1,
+        })
+        .select("id, name, icon_key, display_order, is_active")
+        .single();
+    if (error) throwDatabaseError(error);
+
+    await writeAuditLog({
+        actorProfileId: request.user.id,
+        actionType: "menu.category_created",
+        targetType: "menu_category",
+        targetId: data.id,
+        summary: `Menu category ${data.name} created.`,
+        metadata: { icon },
+    });
+    response.status(201).json({
+        category: {
+            id: data.id,
+            name: data.name,
+            icon: data.icon_key,
+            displayOrder: data.display_order,
+            active: data.is_active,
+        },
     });
 });
 
@@ -511,6 +570,10 @@ router.post("/admin/menu-items", async (request, response) => {
         );
     }
     const description = optionalText(request.body?.description, 500);
+    const icon =
+        request.body?.icon === undefined
+            ? undefined
+            : oneOf(request.body.icon, "Menu item icon", MENU_ICON_KEYS);
 
     let { data: category, error: categoryError } = await supabase
         .from("menu_categories")
@@ -521,7 +584,7 @@ router.post("/admin/menu-items", async (request, response) => {
     if (!category) {
         const { data, error } = await supabase
             .from("menu_categories")
-            .insert({ name: categoryName })
+            .insert({ name: categoryName, icon_key: icon || DEFAULT_MENU_ICON })
             .select("id")
             .single();
         if (error) throwDatabaseError(error);
@@ -537,6 +600,7 @@ router.post("/admin/menu-items", async (request, response) => {
             name,
             description,
             price,
+            icon_key: icon,
             is_active: active,
         })
         .select("id, menu_code, name, description, price, is_active")
@@ -572,6 +636,13 @@ router.patch("/admin/menu-items/:menuItemId", async (request, response) => {
             throw new HttpError(400, "Menu availability must be active or inactive.", "INVALID_INPUT");
         }
         updates.is_active = request.body.active;
+    }
+    if (request.body?.icon !== undefined) {
+        updates.icon_key = oneOf(
+            request.body.icon,
+            "Menu item icon",
+            MENU_ICON_KEYS,
+        );
     }
     if (!Object.keys(updates).length) {
         throw new HttpError(400, "Add at least one menu detail to update.", "INVALID_INPUT");

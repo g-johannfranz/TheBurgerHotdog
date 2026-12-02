@@ -124,6 +124,7 @@ export function mapTransaction(row) {
         changeGiven: Number(row.change_given || 0),
         paymentReference: row.payment_reference || "",
         paymentStatus: displayPaymentStatus(row.status),
+        orderStatus: displayOrderStatus(order.status),
         smsStatus: "Not Requested",
         emailStatus: "Not Requested",
         customerName: order.customer_name || "Walk-in Customer",

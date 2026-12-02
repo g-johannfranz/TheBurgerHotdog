@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { useEmployeeData } from "../../context/EmployeeDataContext";
+import { displayEmployeeCode } from "../../lib/employeeIds";
 import styles from "./EmployeeLayout.module.css";
 
 export default function EmployeeLayout({ children }) {
@@ -23,12 +24,6 @@ export default function EmployeeLayout({ children }) {
             to: "/employee/dashboard",
             label: "Dashboard",
             icon: "fa-solid fa-chart-line",
-            badge: null,
-        },
-        {
-            to: "/kiosk",
-            label: "Customer Ordering",
-            icon: "fa-solid fa-cash-register",
             badge: null,
         },
         {
@@ -72,7 +67,7 @@ export default function EmployeeLayout({ children }) {
             >
                 <div className={styles.sidebarBrand}>
                     <div className="d-flex align-items-center gap-2">
-                        <div className={styles.brandMark} title="Employee Station">
+                        <div className={styles.brandMark} title="Employee Workspace">
                             <i className="fa-solid fa-burger"></i>
                         </div>
                         <div className={styles.brandCopy}>
@@ -83,7 +78,7 @@ export default function EmployeeLayout({ children }) {
                                 </span>
                                 HOTDOG
                             </h2>
-                            <p>Employee Station</p>
+                            <p>Employee Workspace</p>
                         </div>
                     </div>
                 </div>
@@ -119,6 +114,18 @@ export default function EmployeeLayout({ children }) {
                 </nav>
 
                 <div className={styles.logoutWrapper}>
+                    <Link
+                        to="/kiosk"
+                        className={`${styles.customerOrderingLink} ${
+                            location.pathname === "/kiosk" ? styles.active : ""
+                        }`}
+                        title="Customer Ordering"
+                    >
+                        <i className="fa-solid fa-cash-register"></i>
+                        <span className={styles.navText}>
+                            Customer Ordering
+                        </span>
+                    </Link>
                     <button
                         type="button"
                         className={styles.logoutBtn}
@@ -159,8 +166,8 @@ export default function EmployeeLayout({ children }) {
                             <i className="fa-solid fa-bars"></i>
                         </button>
 
-                        <span className={styles.stationPill}>
-                            {profile?.station || "Counter 1"} · Employee Station
+                        <span className={styles.workspacePill}>
+                            Employee Workspace
                         </span>
                     </div>
 
@@ -175,7 +182,12 @@ export default function EmployeeLayout({ children }) {
                                     className="text-muted"
                                     style={{ fontSize: "0.72rem" }}
                                 >
-                                    Employee ({profile?.id || "EMP-101"})
+                                    Employee (
+                                    {displayEmployeeCode(
+                                        profile?.employee_code,
+                                        profile?.id,
+                                    )}
+                                    )
                                 </div>
                             </div>
                         </div>

@@ -15,6 +15,8 @@ const EMPTY_ITEM = {
     lowStockThreshold: "0",
 };
 
+const STOCK_MOVEMENTS_PAGE_SIZE = 10;
+
 function parseScannerValue(rawValue) {
     const value = [...String(rawValue || "")]
         .filter((character) => {
@@ -81,6 +83,7 @@ export default function AdminInventory() {
         archivedIngredients,
         stockAdjustments,
         adjustIngredientStock,
+        updateBatchQuantity,
         createIngredient,
         updateIngredient,
         archiveIngredient,
@@ -94,16 +97,19 @@ export default function AdminInventory() {
     const [expandedItems, setExpandedItems] = useState(() => new Set());
     const [modal, setModal] = useState(null);
     const [selectedItem, setSelectedItem] = useState(null);
+    const [selectedBatch, setSelectedBatch] = useState(null);
     const [itemForm, setItemForm] = useState(EMPTY_ITEM);
     const [scanValue, setScanValue] = useState("");
     const [stockSearch, setStockSearch] = useState("");
     const [stockQuantity, setStockQuantity] = useState("");
     const [stockExpiration, setStockExpiration] = useState("");
+    const [stockNonPerishable, setStockNonPerishable] = useState(false);
     const [stockReason, setStockReason] = useState("");
     const [feedbackMsg, setFeedbackMsg] = useState("");
     const [errorMsg, setErrorMsg] = useState("");
     const [confirmation, setConfirmation] = useState(null);
     const [modalClosing, setModalClosing] = useState(false);
+    const [stockMovementsPage, setStockMovementsPage] = useState(1);
     const closeTimerRef = useRef(null);
     const scanInputRef = useRef(null);
 
@@ -140,6 +146,21 @@ export default function AdminInventory() {
             .slice(0, 8);
     }, [ingredients, stockSearch]);
 
+    const stockMovementsPageCount = Math.max(
+        1,
+        Math.ceil(stockAdjustments.length / STOCK_MOVEMENTS_PAGE_SIZE),
+    );
+    const currentStockMovementsPage = Math.min(
+        stockMovementsPage,
+        stockMovementsPageCount,
+    );
+    const stockMovementsStart =
+        (currentStockMovementsPage - 1) * STOCK_MOVEMENTS_PAGE_SIZE;
+    const visibleStockAdjustments = stockAdjustments.slice(
+        stockMovementsStart,
+        stockMovementsStart + STOCK_MOVEMENTS_PAGE_SIZE,
+    );
+
     useEffect(() => {
         if (modal === "add-item" || modal === "add-stock") {
             window.setTimeout(() => scanInputRef.current?.focus(), 0);
@@ -168,10 +189,12 @@ export default function AdminInventory() {
             setModal(null);
             setConfirmation(null);
             setSelectedItem(null);
+            setSelectedBatch(null);
             setScanValue("");
             setStockSearch("");
             setStockQuantity("");
             setStockExpiration("");
+            setStockNonPerishable(false);
             setStockReason("");
             setErrorMsg("");
             setModalClosing(false);
@@ -192,6 +215,7 @@ export default function AdminInventory() {
         setStockSearch(item?.name || "");
         setStockQuantity("");
         setStockExpiration("");
+        setStockNonPerishable(false);
         setStockReason("");
         setScanValue("");
         setModal("add-stock");
@@ -209,6 +233,17 @@ export default function AdminInventory() {
             lowStockThreshold: String(item.lowStockThreshold),
         });
         setModal("edit-item");
+    };
+
+    const openEditBatch = (item, batch) => {
+        if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+        setModalClosing(false);
+        setSelectedItem(item);
+        setSelectedBatch(batch);
+        setStockQuantity(String(batch.quantity));
+        setStockReason("");
+        setErrorMsg("");
+        setModal("edit-batch");
     };
 
     const updateItemField = (field, value) => {
@@ -275,7 +310,10 @@ export default function AdminInventory() {
 
         setSelectedItem(found);
         setStockSearch(found.name);
-        if (parsed.expirationDate) setStockExpiration(parsed.expirationDate);
+        if (parsed.expirationDate) {
+            setStockExpiration(parsed.expirationDate);
+            setStockNonPerishable(false);
+        }
         if (parsed.quantity && Number(parsed.quantity) > 0) {
             setStockQuantity(parsed.quantity);
         }
@@ -349,6 +387,12 @@ export default function AdminInventory() {
             setErrorMsg("Stock quantity must be greater than zero.");
             return;
         }
+        if (!stockNonPerishable && !stockExpiration) {
+            setErrorMsg(
+                "Expiration date is required unless this stock is non-perishable.",
+            );
+            return;
+        }
         setErrorMsg("");
         try {
             await adjustIngredientStock({
@@ -356,6 +400,7 @@ export default function AdminInventory() {
                 delta: quantity,
                 reason: stockReason.trim() || "Stock received",
                 expirationDate: stockExpiration,
+                nonPerishable: stockNonPerishable,
             });
             setFeedbackMsg(
                 `Added ${quantity} ${selectedItem.unit} of ${selectedItem.name} as a new batch.`,
@@ -365,6 +410,30 @@ export default function AdminInventory() {
                 next.add(selectedItem.id);
                 return next;
             });
+            closeModal();
+        } catch (requestError) {
+            setErrorMsg(requestError.message);
+        }
+    };
+
+    const handleEditBatch = async (event) => {
+        event.preventDefault();
+        if (!selectedBatch) return;
+        const quantity = Number(stockQuantity);
+        if (!Number.isFinite(quantity) || quantity < 0) {
+            setErrorMsg("Batch quantity must be zero or greater.");
+            return;
+        }
+        setErrorMsg("");
+        try {
+            await updateBatchQuantity(
+                selectedBatch.id,
+                quantity,
+                stockReason.trim(),
+            );
+            setFeedbackMsg(
+                `Updated ${selectedBatch.batchCode} to ${quantity} ${selectedItem.unit}.`,
+            );
             closeModal();
         } catch (requestError) {
             setErrorMsg(requestError.message);
@@ -677,11 +746,32 @@ export default function AdminInventory() {
                                                     </td>
                                                     <td>{batch.expirationDate || "No expiration"}</td>
                                                     <td>
-                                                        <span className="badge bg-light text-dark border">
-                                                            Active batch
+                                                        <span
+                                                            className={`badge ${
+                                                                batch.active
+                                                                    ? "bg-light text-dark border"
+                                                                    : "bg-secondary"
+                                                            }`}
+                                                        >
+                                                            {batch.active
+                                                                ? "Active batch"
+                                                                : "Depleted batch"}
                                                         </span>
                                                     </td>
-                                                    <td></td>
+                                                    <td>
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-sm btn-outline-dark"
+                                                            onClick={() =>
+                                                                openEditBatch(
+                                                                    item,
+                                                                    batch,
+                                                                )
+                                                            }
+                                                        >
+                                                            Edit quantity
+                                                        </button>
+                                                    </td>
                                                 </tr>
                                             ))}
                                     </Fragment>
@@ -718,7 +808,7 @@ export default function AdminInventory() {
                             </tr>
                         </thead>
                         <tbody>
-                            {stockAdjustments.map((adjustment) => (
+                            {visibleStockAdjustments.map((adjustment) => (
                                 <tr key={adjustment.id}>
                                     <td className="small text-muted">
                                         {adjustment.timestamp}
@@ -741,9 +831,75 @@ export default function AdminInventory() {
                                     </td>
                                 </tr>
                             ))}
+                            {visibleStockAdjustments.length === 0 && (
+                                <tr>
+                                    <td
+                                        colSpan="5"
+                                        className="text-center text-muted py-4"
+                                    >
+                                        No stock movements recorded yet.
+                                    </td>
+                                </tr>
+                            )}
                         </tbody>
                     </table>
                 </div>
+                {stockAdjustments.length > 0 && (
+                    <div className={styles.pagination}>
+                        <span>
+                            Showing {stockMovementsStart + 1}-
+                            {Math.min(
+                                stockMovementsStart +
+                                    STOCK_MOVEMENTS_PAGE_SIZE,
+                                stockAdjustments.length,
+                            )}{" "}
+                            of {stockAdjustments.length}
+                        </span>
+                        <div>
+                            <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary"
+                                onClick={() =>
+                                    setStockMovementsPage(
+                                        Math.max(
+                                            1,
+                                            currentStockMovementsPage - 1,
+                                        ),
+                                    )
+                                }
+                                disabled={currentStockMovementsPage === 1}
+                                aria-label="Previous stock movements page"
+                            >
+                                <i className="fa-solid fa-chevron-left me-1"></i>
+                                Previous
+                            </button>
+                            <span>
+                                Page {currentStockMovementsPage} of{" "}
+                                {stockMovementsPageCount}
+                            </span>
+                            <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary"
+                                onClick={() =>
+                                    setStockMovementsPage(
+                                        Math.min(
+                                            stockMovementsPageCount,
+                                            currentStockMovementsPage + 1,
+                                        ),
+                                    )
+                                }
+                                disabled={
+                                    currentStockMovementsPage ===
+                                    stockMovementsPageCount
+                                }
+                                aria-label="Next stock movements page"
+                            >
+                                Next
+                                <i className="fa-solid fa-chevron-right ms-1"></i>
+                            </button>
+                        </div>
+                    </div>
+                )}
             </div>
 
             {(modal === "add-item" || modal === "edit-item") && (
@@ -1101,9 +1257,35 @@ export default function AdminInventory() {
                                     type="date"
                                     className="form-control"
                                     value={stockExpiration}
-                                    onChange={(event) => setStockExpiration(event.target.value)}
+                                    onChange={(event) => {
+                                        setStockExpiration(event.target.value);
+                                        if (event.target.value) {
+                                            setStockNonPerishable(false);
+                                        }
+                                    }}
+                                    disabled={stockNonPerishable}
+                                    required={!stockNonPerishable}
                                 />
-                                <small className="text-muted">Optional for non-perishable stock.</small>
+                                <div className="form-check mt-2">
+                                    <input
+                                        id="admin-non-perishable"
+                                        className="form-check-input"
+                                        type="checkbox"
+                                        checked={stockNonPerishable}
+                                        onChange={(event) => {
+                                            const checked =
+                                                event.target.checked;
+                                            setStockNonPerishable(checked);
+                                            if (checked) setStockExpiration("");
+                                        }}
+                                    />
+                                    <label
+                                        className="form-check-label"
+                                        htmlFor="admin-non-perishable"
+                                    >
+                                        Non-perishable item
+                                    </label>
+                                </div>
                             </div>
                             <div className="col-12">
                                 <label className="form-label small fw-bold">
@@ -1126,6 +1308,77 @@ export default function AdminInventory() {
                             disabled={!selectedItem}
                         >
                             Add as Separate Stock Batch
+                        </button>
+                    </form>
+                </Modal>
+            )}
+
+            {modal === "edit-batch" && selectedBatch && (
+                <Modal
+                    closing={modalClosing}
+                    eyebrow="Stock correction"
+                    title={`Edit ${selectedBatch.batchCode}`}
+                    onClose={closeModal}
+                >
+                    {errorMsg && (
+                        <div
+                            className="alert alert-danger py-2 px-3 small"
+                            role="alert"
+                        >
+                            {errorMsg}
+                        </div>
+                    )}
+                    <form onSubmit={handleEditBatch}>
+                        <div className={`${styles.selectedProduct} mb-3`}>
+                            <div>
+                                <strong>{selectedItem?.name}</strong>
+                                <small className="d-block text-muted">
+                                    {selectedItem?.sku} · Current quantity:{" "}
+                                    {selectedBatch.quantity} {selectedItem?.unit}
+                                </small>
+                            </div>
+                        </div>
+                        <div className="mb-3">
+                            <label className="form-label small fw-bold">
+                                Correct Quantity
+                            </label>
+                            <input
+                                type="number"
+                                className="form-control"
+                                min="0"
+                                step="0.001"
+                                value={stockQuantity}
+                                onChange={(event) =>
+                                    setStockQuantity(event.target.value)
+                                }
+                                {...numericInputProps()}
+                                autoFocus
+                                required
+                            />
+                            <small className="text-muted">
+                                This replaces this batch's current quantity.
+                            </small>
+                        </div>
+                        <div className="mb-3">
+                            <label className="form-label small fw-bold">
+                                Correction Note
+                            </label>
+                            <input
+                                type="text"
+                                className="form-control"
+                                value={stockReason}
+                                onChange={(event) =>
+                                    setStockReason(event.target.value)
+                                }
+                                placeholder="Reason for this stock correction"
+                                maxLength={300}
+                            />
+                        </div>
+                        <button
+                            type="submit"
+                            className={`${styles.btnPrimary} w-100`}
+                        >
+                            Save Batch Quantity
                         </button>
                     </form>
                 </Modal>

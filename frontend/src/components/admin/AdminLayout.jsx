@@ -218,7 +218,6 @@ export default function AdminLayout({ children }) {
                             <span
                                 className={`${styles.branchInfo} d-none d-md-inline`}
                             >
-                                {profile?.station || "Main Branch"} &bull;{" "}
                                 {manilaDate}, {manilaTime}
                             </span>
                         </div>

@@ -18,6 +18,39 @@ const INGREDIENT_COLUMNS = "id, sku, name, category, unit, low_stock_threshold";
 
 router.use(authenticate, requireRole("employee", "admin"));
 
+function stockExpiration(request, { required = false } = {}) {
+    const expirationDate = isoDate(
+        request.body?.expirationDate,
+        "Expiration date",
+        {
+            optional: true,
+        },
+    );
+    const nonPerishable = request.body?.nonPerishable;
+    if (nonPerishable !== undefined && typeof nonPerishable !== "boolean") {
+        throw new HttpError(
+            400,
+            "Non-perishable must be true or false.",
+            "INVALID_INPUT",
+        );
+    }
+    if (nonPerishable && expirationDate) {
+        throw new HttpError(
+            400,
+            "A non-perishable stock batch cannot have an expiration date.",
+            "INVALID_EXPIRATION",
+        );
+    }
+    if (required && !nonPerishable && !expirationDate) {
+        throw new HttpError(
+            400,
+            "Expiration date is required unless the stock is non-perishable.",
+            "EXPIRATION_REQUIRED",
+        );
+    }
+    return expirationDate;
+}
+
 function optionalExpiration(request) {
     return isoDate(request.body?.expirationDate, "Expiration date", {
         optional: true,
@@ -35,15 +68,18 @@ async function adjustStock(request, { ingredientId, delta, reason, expirationDat
     if (error) throwDatabaseError(error);
 }
 
-function mapIngredient(ingredient) {
-    const batches = (ingredient.inventory_batches || []).filter(
+function mapIngredient(ingredient, { includeEmptyBatches = false } = {}) {
+    const activeBatches = (ingredient.inventory_batches || []).filter(
         (batch) => Number(batch.quantity_on_hand) > 0,
     );
-    const quantity = batches.reduce(
+    const batches = includeEmptyBatches
+        ? ingredient.inventory_batches || []
+        : activeBatches;
+    const quantity = activeBatches.reduce(
         (total, batch) => total + Number(batch.quantity_on_hand),
         0,
     );
-    const nextBatch = [...batches].sort((first, second) => {
+    const nextBatch = [...activeBatches].sort((first, second) => {
         if (!first.expiration_date) return 1;
         if (!second.expiration_date) return -1;
         return first.expiration_date.localeCompare(second.expiration_date);
@@ -65,6 +101,7 @@ function mapIngredient(ingredient) {
                 expirationDate: batch.expiration_date || "",
                 quantity: Number(batch.quantity_on_hand),
                 receivedAt: batch.received_at,
+                active: Number(batch.quantity_on_hand) > 0,
             }))
             .sort((first, second) => {
                 if (!first.expirationDate) return 1;
@@ -75,7 +112,7 @@ function mapIngredient(ingredient) {
     };
 }
 
-async function listIngredients(response, { active }) {
+async function listIngredients(request, response, { active }) {
     const { data, error } = await supabase
         .from("ingredients")
         .select(
@@ -84,18 +121,24 @@ async function listIngredients(response, { active }) {
         .eq("is_active", active)
         .order("name");
     if (error) throwDatabaseError(error);
-    response.json({ ingredients: data.map(mapIngredient) });
+    response.json({
+        ingredients: data.map((ingredient) =>
+            mapIngredient(ingredient, {
+                includeEmptyBatches: request.user.role === "admin",
+            }),
+        ),
+    });
 }
 
-router.get("/ingredients", async (_request, response) => {
-    await listIngredients(response, { active: true });
+router.get("/ingredients", async (request, response) => {
+    await listIngredients(request, response, { active: true });
 });
 
 router.get(
     "/ingredients/archived",
     requireRole("admin"),
-    async (_request, response) => {
-        await listIngredients(response, { active: false });
+    async (request, response) => {
+        await listIngredients(request, response, { active: false });
     },
 );
 
@@ -130,7 +173,9 @@ router.post("/ingredients", async (request, response) => {
         request.body?.initialQuantity ?? 0,
         "Opening stock",
     );
-    const expirationDate = optionalExpiration(request);
+    const expirationDate = stockExpiration(request, {
+        required: initialQuantity > 0,
+    });
 
     const { data: existingItems, error: existingError } = await supabase
         .from("ingredients")
@@ -391,10 +436,36 @@ router.post("/ingredients/:ingredientId/adjustments", async (request, response) 
         ingredientId,
         delta: direction === "add" ? quantity : -quantity,
         reason,
-        expirationDate: optionalExpiration(request),
+        expirationDate:
+            direction === "add"
+                ? stockExpiration(request, { required: true })
+                : optionalExpiration(request),
     });
     response.status(204).end();
 });
+
+router.patch(
+    "/batches/:batchId",
+    requireRole("admin"),
+    async (request, response) => {
+        const batchId = uuid(request.params.batchId, "Batch ID");
+        const quantity = finiteNumber(request.body?.quantity, "Quantity", {
+            min: 0,
+        });
+        const reason = request.body?.reason
+            ? requiredString(request.body.reason, "Reason", { maxLength: 300 })
+            : "Batch quantity corrected by admin";
+
+        const { error } = await supabase.rpc("set_inventory_batch_quantity", {
+            p_batch_id: batchId,
+            p_quantity: quantity,
+            p_reason: reason,
+            p_actor_id: request.user.id,
+        });
+        if (error) throwDatabaseError(error);
+        response.status(204).end();
+    },
+);
 
 // Barcode / QR scan entry: finds the item by code (creating it on first scan) and adds a stock batch.
 router.post("/receive", async (request, response) => {
@@ -407,7 +478,7 @@ router.post("/receive", async (request, response) => {
     const quantity = finiteNumber(request.body?.quantity, "Quantity", {
         min: 0.001,
     });
-    const expirationDate = optionalExpiration(request);
+    const expirationDate = stockExpiration(request, { required: true });
 
     let { data: ingredient, error: findError } = await supabase
         .from("ingredients")

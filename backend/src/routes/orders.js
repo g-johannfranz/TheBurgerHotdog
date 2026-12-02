@@ -399,7 +399,7 @@ router.get("/transactions", adminOnly, async (request, response) => {
     const { data, error } = await supabase
         .from("payment_transactions")
         .select(
-            "id, transaction_number, order_id, payment_method, payment_channel, status, amount, amount_tendered, change_given, payment_reference, paid_at, created_at, orders(order_number, customer_name, customer_email, dining_mode, order_items(item_name_snapshot, quantity, unit_price))",
+            "id, transaction_number, order_id, payment_method, payment_channel, status, amount, amount_tendered, change_given, payment_reference, paid_at, created_at, orders(order_number, status, customer_name, customer_email, dining_mode, order_items(item_name_snapshot, quantity, unit_price))",
         )
         .order("created_at", { ascending: false })
         .limit(limit);

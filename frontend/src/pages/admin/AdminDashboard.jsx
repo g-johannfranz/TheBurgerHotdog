@@ -74,8 +74,9 @@ export default function AdminDashboard() {
     const yesterdaySales =
         salesTrend.find((point) => point.date === yesterday)?.sales || 0;
     const todaySales = todaySalesPoint?.sales || 0;
-    const paidOrdersToday = todaySalesPoint?.orders || 0;
-    const averageTicket = paidOrdersToday > 0 ? todaySales / paidOrdersToday : 0;
+    const completedOrdersToday = todaySalesPoint?.orders || 0;
+    const averageTicket =
+        completedOrdersToday > 0 ? todaySales / completedOrdersToday : 0;
     const salesChange =
         yesterdaySales > 0
             ? ((todaySales - yesterdaySales) / yesterdaySales) * 100
@@ -384,13 +385,13 @@ export default function AdminDashboard() {
 
                 <article className={styles.kpiCard}>
                     <div className={styles.kpiHeading}>
-                        <span>Paid orders</span>
+                        <span>Completed orders</span>
                         <span className={`${styles.kpiIcon} ${styles.blueIcon}`}>
                             <i className="fa-solid fa-receipt"></i>
                         </span>
                     </div>
                     <strong className={styles.kpiValue}>
-                        {paidOrdersToday}
+                        {completedOrdersToday}
                     </strong>
                     <div className={styles.kpiFoot}>
                         <span>{pendingPaymentCount} awaiting payment</span>
@@ -410,7 +411,7 @@ export default function AdminDashboard() {
                         {peso(averageTicket)}
                     </strong>
                     <div className={styles.kpiFoot}>
-                        <span>Per paid customer order</span>
+                        <span>Per completed customer order</span>
                     </div>
                 </article>
 
@@ -481,7 +482,7 @@ export default function AdminDashboard() {
                     </span>
                     <span>
                         <strong>{todayTransactions.length}</strong>
-                        <small>payments settled today</small>
+                        <small>completed orders paid today</small>
                     </span>
                 </Link>
             </section>
@@ -492,8 +493,8 @@ export default function AdminDashboard() {
                         <div>
                             <h2>Sales performance</h2>
                             <p>
-                                Paid revenue and customer orders by selling
-                                date.
+                                Completed-order revenue and customer orders by
+                                selling date.
                             </p>
                         </div>
                         <div className={styles.periodTabs}>
@@ -523,7 +524,7 @@ export default function AdminDashboard() {
                             <strong>{peso(periodSales)}</strong>
                         </div>
                         <div>
-                            <span>Paid orders</span>
+                            <span>Completed orders</span>
                             <strong>{periodOrders}</strong>
                         </div>
                         {selectedSalesPoint && (
@@ -533,7 +534,7 @@ export default function AdminDashboard() {
                                     {peso(selectedSalesPoint.sales)}
                                 </strong>
                                 <small>
-                                    {selectedSalesPoint.orders} paid orders
+                                    {selectedSalesPoint.orders} completed orders
                                 </small>
                             </div>
                         )}
@@ -769,7 +770,7 @@ export default function AdminDashboard() {
                     <div className={styles.panelHeader}>
                         <div>
                             <h2>Payment mix</h2>
-                            <p>Today's settled revenue by tender type.</p>
+                            <p>Today's completed revenue by tender type.</p>
                         </div>
                     </div>
                     <div className={styles.paymentTotal}>
@@ -877,7 +878,7 @@ export default function AdminDashboard() {
                         ))}
                         {topProducts.length === 0 && (
                             <div className={styles.emptyState}>
-                                No paid product sales for this selection.
+                                No completed product sales for this selection.
                             </div>
                         )}
                     </div>

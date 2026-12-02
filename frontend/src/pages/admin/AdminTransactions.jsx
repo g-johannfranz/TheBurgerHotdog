@@ -6,6 +6,16 @@ import {
 } from "../../lib/paymentLabels";
 import styles from "./AdminTransactions.module.css";
 
+const PAGE_SIZE = 10;
+
+function getStatusBadgeClass(status) {
+    if (status === "Completed" || status === "Paid") return "bg-success";
+    if (status === "Cancelled" || status === "Refunded" || status === "Failed") {
+        return "bg-danger";
+    }
+    return "bg-secondary";
+}
+
 export default function AdminTransactions() {
     const { transactions, salesTrend } = useAdminData();
 
@@ -15,6 +25,7 @@ export default function AdminTransactions() {
     const [dateFilter, setDateFilter] = useState("");
     const [selectedReceipt, setSelectedReceipt] = useState(null);
     const [selectedSalesDate, setSelectedSalesDate] = useState("");
+    const [page, setPage] = useState(1);
 
     const filteredTransactions = useMemo(() => {
         return transactions.filter((txn) => {
@@ -34,19 +45,29 @@ export default function AdminTransactions() {
         });
     }, [transactions, searchQuery, methodFilter, statusFilter, dateFilter]);
 
+    const pageCount = Math.max(1, Math.ceil(filteredTransactions.length / PAGE_SIZE));
+    const currentPage = Math.min(page, pageCount);
+    const pageStart = (currentPage - 1) * PAGE_SIZE;
+    const visibleTransactions = filteredTransactions.slice(
+        pageStart,
+        pageStart + PAGE_SIZE,
+    );
+
     const shiftTotals = useMemo(() => {
-        const paid = filteredTransactions.filter(
-            (t) => t.paymentStatus === "Paid",
+        const completed = filteredTransactions.filter(
+            (transaction) =>
+                transaction.paymentStatus === "Paid" &&
+                transaction.orderStatus === "Completed",
         );
-        const cashTotal = paid
+        const cashTotal = completed
             .filter((t) => t.paymentMethod === "Cash")
             .reduce((sum, t) => sum + t.amount, 0);
-        const onlinePaymentTotal = paid
+        const onlinePaymentTotal = completed
             .filter((t) => t.paymentMethod === "Online Payment")
             .reduce((sum, t) => sum + t.amount, 0);
 
         return {
-            completedCount: paid.length,
+            completedCount: completed.length,
             cashTotal,
             onlinePaymentTotal,
             combinedTotal: cashTotal + onlinePaymentTotal,
@@ -209,7 +230,7 @@ export default function AdminTransactions() {
                             Sales Trend Analysis
                         </h2>
                         <small className="text-muted">
-                            Paid sales on actual selling dates only.
+                            Completed-order sales on actual selling dates only.
                         </small>
                     </div>
                     {selectedSalesPoint && (
@@ -440,7 +461,7 @@ export default function AdminTransactions() {
                     </>
                 ) : (
                     <div className={styles.emptySalesChart}>
-                        No paid sales have been recorded.
+                        No completed-order sales have been recorded.
                     </div>
                 )}
             </section>
@@ -453,14 +474,20 @@ export default function AdminTransactions() {
                             className="form-control form-control-sm"
                             placeholder="Search Order ID, Transaction ID, or payment reference..."
                             value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
+                            onChange={(e) => {
+                                setSearchQuery(e.target.value);
+                                setPage(1);
+                            }}
                         />
                     </div>
                     <div className="col-6 col-md-3">
                         <select
                             className="form-select form-select-sm"
                             value={methodFilter}
-                            onChange={(e) => setMethodFilter(e.target.value)}
+                            onChange={(e) => {
+                                setMethodFilter(e.target.value);
+                                setPage(1);
+                            }}
                         >
                             <option value="All">All Payment Methods</option>
                             <option value="Cash">Cash</option>
@@ -471,12 +498,18 @@ export default function AdminTransactions() {
                         <select
                             className="form-select form-select-sm"
                             value={statusFilter}
-                            onChange={(e) => setStatusFilter(e.target.value)}
+                            onChange={(e) => {
+                                setStatusFilter(e.target.value);
+                                setPage(1);
+                            }}
                         >
                             <option value="All">All Statuses</option>
                             <option value="Paid">Paid</option>
-                            <option value="Pending">Pending Payment</option>
-                            <option value="Failed">Payment Failed</option>
+                            <option value="Pending Payment">
+                                Pending Payment
+                            </option>
+                            <option value="Failed">Failed</option>
+                            <option value="Refunded">Refunded</option>
                         </select>
                     </div>
                     <div className="col-12 col-md-3">
@@ -484,7 +517,10 @@ export default function AdminTransactions() {
                             type="date"
                             className="form-control form-control-sm"
                             value={dateFilter}
-                            onChange={(e) => setDateFilter(e.target.value)}
+                            onChange={(e) => {
+                                setDateFilter(e.target.value);
+                                setPage(1);
+                            }}
                         />
                     </div>
                 </div>
@@ -499,13 +535,14 @@ export default function AdminTransactions() {
                                 <th>Method</th>
                                 <th>Amount</th>
                                 <th>Change / Reference</th>
-                                <th>Status</th>
+                                <th>Payment Status</th>
+                                <th>Order Status</th>
                                 <th>Alerts</th>
                                 <th>Receipt</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {filteredTransactions.map((txn) => (
+                            {visibleTransactions.map((txn) => (
                                 <tr key={txn.id}>
                                     <td className="fw-semibold small">
                                         {txn.id}
@@ -528,10 +565,23 @@ export default function AdminTransactions() {
                                             : txn.paymentReference || "—"}
                                     </td>
                                     <td>
-                                        <span className="badge bg-success">
+                                        <span
+                                            className={`badge ${getStatusBadgeClass(
+                                                txn.paymentStatus,
+                                            )}`}
+                                        >
                                             {getPaymentStatusLabel(
                                                 txn.paymentStatus,
                                             )}
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <span
+                                            className={`badge ${getStatusBadgeClass(
+                                                txn.orderStatus,
+                                            )}`}
+                                        >
+                                            {txn.orderStatus || "Unknown"}
                                         </span>
                                     </td>
                                     <td className="small">
@@ -554,7 +604,7 @@ export default function AdminTransactions() {
                             {filteredTransactions.length === 0 && (
                                 <tr>
                                     <td
-                                        colSpan="9"
+                                        colSpan="10"
                                         className="text-center text-muted py-4"
                                     >
                                         No matching transactions found.
@@ -564,6 +614,45 @@ export default function AdminTransactions() {
                         </tbody>
                     </table>
                 </div>
+                {filteredTransactions.length > 0 && (
+                    <div className={styles.pagination}>
+                        <span>
+                            Showing {pageStart + 1}-
+                            {Math.min(
+                                pageStart + PAGE_SIZE,
+                                filteredTransactions.length,
+                            )}{" "}
+                            of {filteredTransactions.length}
+                        </span>
+                        <div>
+                            <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary"
+                                onClick={() =>
+                                    setPage(Math.max(1, currentPage - 1))
+                                }
+                                disabled={currentPage === 1}
+                            >
+                                <i className="fa-solid fa-chevron-left me-1"></i>
+                                Previous
+                            </button>
+                            <span>
+                                Page {currentPage} of {pageCount}
+                            </span>
+                            <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary"
+                                onClick={() =>
+                                    setPage(Math.min(pageCount, currentPage + 1))
+                                }
+                                disabled={currentPage === pageCount}
+                            >
+                                Next
+                                <i className="fa-solid fa-chevron-right ms-1"></i>
+                            </button>
+                        </div>
+                    </div>
+                )}
             </div>
 
             {selectedReceipt && (
@@ -608,6 +697,10 @@ export default function AdminTransactions() {
                                     selectedReceipt.paymentMethod,
                                 )}
                             </div>
+                            <div>
+                                <strong>Order Status:</strong>{" "}
+                                {selectedReceipt.orderStatus || "Unknown"}
+                            </div>
                             {selectedReceipt.paymentReference && (
                                 <div>
                                     <strong>Payment Reference:</strong>{" "}
@@ -634,7 +727,7 @@ export default function AdminTransactions() {
 
                         <div className="small mb-3">
                             <div className="d-flex justify-content-between fw-bold fs-6">
-                                <span>Total Paid</span>
+                                <span>Order Amount</span>
                                 <span>
                                     ₱{selectedReceipt.amount.toLocaleString()}
                                 </span>

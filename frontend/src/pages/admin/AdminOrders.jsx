@@ -16,6 +16,7 @@ const PERIODS = [
     { id: "thirty", label: "Last 30 days" },
     { id: "custom", label: "Custom" },
 ];
+const ORDERS_PER_PAGE = 10;
 
 const peso = (value) =>
     `₱${Number(value || 0).toLocaleString("en-PH", {
@@ -85,6 +86,7 @@ export default function AdminOrders() {
     const [actionError, setActionError] = useState("");
     const [actionBusy, setActionBusy] = useState("");
     const [refreshing, setRefreshing] = useState(false);
+    const [orderPage, setOrderPage] = useState(1);
     const [reportPeriod, setReportPeriod] = useState("today");
     const [customFrom, setCustomFrom] = useState(dateOffset(today, -6));
     const [customTo, setCustomTo] = useState(today);
@@ -164,6 +166,16 @@ export default function AdminOrders() {
             );
         });
     }, [orders, searchQuery, statusFilter, paymentFilter, dateFilter]);
+    const orderPageCount = Math.max(
+        1,
+        Math.ceil(filteredOrders.length / ORDERS_PER_PAGE),
+    );
+    const currentOrderPage = Math.min(orderPage, orderPageCount);
+    const orderPageStart = (currentOrderPage - 1) * ORDERS_PER_PAGE;
+    const visibleOrders = filteredOrders.slice(
+        orderPageStart,
+        orderPageStart + ORDERS_PER_PAGE,
+    );
 
     const orderSummary = useMemo(
         () => ({
@@ -176,7 +188,11 @@ export default function AdminOrders() {
                 (order) => order.paymentStatus === "Pending Payment",
             ).length,
             value: filteredOrders
-                .filter((order) => order.status !== "Cancelled")
+                .filter(
+                    (order) =>
+                        order.status === "Completed" &&
+                        order.paymentStatus === "Paid",
+                )
                 .reduce((sum, order) => sum + order.total, 0),
         }),
         [filteredOrders],
@@ -291,6 +307,7 @@ export default function AdminOrders() {
         setStatusFilter("All");
         setPaymentFilter("All");
         setDateFilter("");
+        setOrderPage(1);
     };
 
     const rangeLabel =
@@ -370,7 +387,7 @@ export default function AdminOrders() {
                         <i className="fa-solid fa-peso-sign"></i>
                     </span>
                     <div>
-                        <small>Order value</small>
+                        <small>Completed value</small>
                         <strong>{peso(orderSummary.value)}</strong>
                     </div>
                 </article>
@@ -384,8 +401,8 @@ export default function AdminOrders() {
                     <div>
                         <h2 id="top-items-title">Most Ordered Menu Items</h2>
                         <p>
-                            Ranked by quantity ordered from completed and
-                            active tickets.
+                            Ranked by quantity ordered from completed orders
+                            only.
                         </p>
                     </div>
                     <div className={styles.periodTabs} aria-label="Report period">
@@ -472,6 +489,13 @@ export default function AdminOrders() {
                         </div>
                     ) : (
                         <>
+                            <div className={styles.chartToolbar}>
+                                <span>Quantity ordered</span>
+                                <div className={styles.chartLegend}>
+                                    <i></i>
+                                    Menu item volume
+                                </div>
+                            </div>
                             <div className={styles.verticalChart}>
                                 <div className={styles.chartYAxis}>
                                     <span>{maxSold}</span>
@@ -533,7 +557,12 @@ export default function AdminOrders() {
                     <div>
                         <h2 id="orders-title">Order Queue</h2>
                         <p>
-                            {filteredOrders.length} of {orders.length} orders
+                            {filteredOrders.length > 0
+                                ? `Showing ${orderPageStart + 1}-${Math.min(
+                                      orderPageStart + ORDERS_PER_PAGE,
+                                      filteredOrders.length,
+                                  )} of ${filteredOrders.length} orders`
+                                : `0 of ${orders.length} orders`}
                         </p>
                     </div>
                     <button
@@ -559,17 +588,19 @@ export default function AdminOrders() {
                             placeholder="Search ID, customer, or menu item"
                             aria-label="Search orders"
                             value={searchQuery}
-                            onChange={(event) =>
-                                setSearchQuery(event.target.value)
-                            }
+                            onChange={(event) => {
+                                setSearchQuery(event.target.value);
+                                setOrderPage(1);
+                            }}
                         />
                     </label>
                     <select
                         aria-label="Filter by order status"
                         value={statusFilter}
-                        onChange={(event) =>
-                            setStatusFilter(event.target.value)
-                        }
+                        onChange={(event) => {
+                            setStatusFilter(event.target.value);
+                            setOrderPage(1);
+                        }}
                     >
                         <option value="All">All order statuses</option>
                         <option value="Pending Payment">Pending payment</option>
@@ -581,9 +612,10 @@ export default function AdminOrders() {
                     <select
                         aria-label="Filter by payment method"
                         value={paymentFilter}
-                        onChange={(event) =>
-                            setPaymentFilter(event.target.value)
-                        }
+                        onChange={(event) => {
+                            setPaymentFilter(event.target.value);
+                            setOrderPage(1);
+                        }}
                     >
                         <option value="All">All payments</option>
                         <option value="Cash">Cash</option>
@@ -594,7 +626,10 @@ export default function AdminOrders() {
                         aria-label="Filter by order date"
                         value={dateFilter}
                         max={today}
-                        onChange={(event) => setDateFilter(event.target.value)}
+                        onChange={(event) => {
+                            setDateFilter(event.target.value);
+                            setOrderPage(1);
+                        }}
                     />
                 </div>
 
@@ -615,7 +650,7 @@ export default function AdminOrders() {
                             </tr>
                         </thead>
                         <tbody>
-                            {filteredOrders.map((order) => (
+                            {visibleOrders.map((order) => (
                                 <tr key={order.id}>
                                     <td>
                                         <strong className={styles.orderId}>
@@ -707,6 +742,42 @@ export default function AdminOrders() {
                         </tbody>
                     </table>
                 </div>
+                {!loading && filteredOrders.length > 0 && (
+                    <div className={styles.pagination}>
+                        <span>
+                            Page {currentOrderPage} of {orderPageCount}
+                        </span>
+                        <div>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    setOrderPage(
+                                        Math.max(1, currentOrderPage - 1),
+                                    )
+                                }
+                                disabled={currentOrderPage === 1}
+                            >
+                                <i className="fa-solid fa-chevron-left"></i>
+                                Previous
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    setOrderPage(
+                                        Math.min(
+                                            orderPageCount,
+                                            currentOrderPage + 1,
+                                        ),
+                                    )
+                                }
+                                disabled={currentOrderPage === orderPageCount}
+                            >
+                                Next
+                                <i className="fa-solid fa-chevron-right"></i>
+                            </button>
+                        </div>
+                    </div>
+                )}
             </section>
 
             {currentModalOrder && (

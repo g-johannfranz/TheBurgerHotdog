@@ -1,14 +1,16 @@
 -- Optional, idempotent demo catalog/stock seed.
 -- Does not create users, orders, payments, or customer data.
 
-insert into public.menu_categories (name, display_order)
+insert into public.menu_categories (name, display_order, icon_key)
 values
-    ('Burgers', 1),
-    ('Hotdogs', 2),
-    ('Combos', 3),
-    ('Sides', 4),
-    ('Drinks and Add-Ons', 5)
-on conflict (name) do nothing;
+    ('Burgers', 1, 'fa-burger'),
+    ('Hotdogs', 2, 'fa-hotdog'),
+    ('Combos', 3, 'fa-plate-wheat'),
+    ('Sides', 4, 'fa-bowl-food'),
+    ('Drinks and Add-Ons', 5, 'fa-glass-water')
+on conflict (name) do update
+set display_order = excluded.display_order,
+    icon_key = excluded.icon_key;
 
 insert into public.ingredients (sku, name, category, unit, low_stock_threshold)
 values
@@ -83,7 +85,7 @@ from (
         ('MENU-06', 'Combos', 'Burger & Fries Combo', 'Classic Beef Burger served with crispy golden fries and an iced cola.', 159::numeric, 'fa-utensils', false),
         ('MENU-07', 'Combos', 'Hotdog Meal Combo', 'Classic Chili Hotdog paired with crispy fries and a chilled iced cola.', 145::numeric, 'fa-utensils', false),
         ('MENU-08', 'Sides', 'Crispy Golden Fries', 'Hot, lightly salted potato fries fried fresh per order.', 55::numeric, 'fa-bowl-food', false),
-        ('MENU-09', 'Drinks and Add-Ons', 'Chilled Iced Cola', 'Ice-cold fountain cola served in a 16oz cup.', 45::numeric, 'fa-cup-straw', false),
+        ('MENU-09', 'Drinks and Add-Ons', 'Chilled Iced Cola', 'Ice-cold fountain cola served in a 16oz cup.', 45::numeric, 'fa-glass-water', false),
         ('MENU-10', 'Drinks and Add-Ons', 'Extra Cheese & Sauce Cup', 'Side portion of cheddar cheese slice and extra ketchup dip.', 25::numeric, 'fa-cheese', false)
 ) as seed(menu_code, category_name, name, description, price, icon_key, is_featured)
 join public.menu_categories c on c.name = seed.category_name

@@ -312,17 +312,49 @@
 
 .verticalChart {
     display: grid;
-    grid-template-columns: 34px minmax(0, 1fr);
-    gap: 10px;
-    height: 290px;
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 8px;
+    height: 300px;
+}
+
+.chartToolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    padding: 0 4px 0 40px;
+    color: #756c5e;
+    font-size: 0.65rem;
+    font-weight: 800;
+    letter-spacing: 0.035em;
+    text-transform: uppercase;
+}
+
+.chartLegend {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #8a8174;
+    font-size: 0.6rem;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.chartLegend i {
+    display: inline-block;
+    width: 14px;
+    height: 8px;
+    background: linear-gradient(180deg, #efb43b 0%, #ce850d 100%);
+    border-radius: 3px;
+    box-shadow: 0 2px 5px rgba(154, 94, 0, 0.2);
 }
 
 .chartYAxis {
     display: flex;
-    height: 225px;
+    height: 230px;
     align-items: flex-end;
     justify-content: space-between;
-    padding-top: 22px;
+    padding-top: 24px;
     color: #8a8174;
     flex-direction: column;
     font-size: 0.61rem;
@@ -331,61 +363,95 @@
 
 .barChart {
     display: flex;
-    height: 290px;
+    height: 300px;
     align-items: stretch;
-    justify-content: space-around;
-    gap: 12px;
-    padding: 0 12px;
+    justify-content: center;
+    gap: clamp(18px, 4vw, 58px);
+    padding: 0 20px;
     background:
-        linear-gradient(to bottom, transparent calc(50% - 0.5px), #ddd4c5 50%, transparent calc(50% + 0.5px)),
-        linear-gradient(to bottom, transparent calc(100% - 66px), #cfc4b3 calc(100% - 65px));
+        repeating-linear-gradient(
+            to bottom,
+            transparent 0,
+            transparent calc(25% - 1px),
+            rgba(200, 190, 173, 0.55) 25%
+        ),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.2), rgba(247, 240, 227, 0.5));
+    border-left: 1px solid rgba(202, 191, 174, 0.7);
+    border-bottom: 1px solid #c8bcaa;
 }
 
 .barColumn {
     display: grid;
-    width: min(96px, 13%);
-    min-width: 48px;
-    grid-template-rows: 18px 225px 47px;
-    flex: 1 1 0;
+    width: clamp(68px, 10%, 105px);
+    min-width: 58px;
+    grid-template-rows: 24px 230px 46px;
+    flex: 0 1 105px;
 }
 
 .barNumber {
-    display: block;
+    display: inline-flex;
+    width: fit-content;
+    min-width: 26px;
+    height: 19px;
+    align-items: center;
+    justify-content: center;
+    justify-self: center;
+    padding: 0 7px;
     color: var(--brand-dark);
-    font-size: 0.7rem;
-    text-align: center;
+    background: #ffffff;
+    border: 1px solid #d9cfbf;
+    border-radius: 999px;
+    box-shadow: 0 2px 6px rgba(61, 47, 25, 0.07);
+    font-size: 0.66rem;
 }
 
 .barTrack {
     position: relative;
     display: flex;
-    height: 225px;
+    height: 230px;
     align-items: flex-end;
-    overflow: hidden;
-    background: rgba(235, 229, 218, 0.55);
-    border-radius: 8px 8px 3px 3px;
+    background: rgba(235, 229, 218, 0.72);
+    border-radius: 10px 10px 2px 2px;
+    box-shadow: inset 0 0 0 1px rgba(196, 181, 160, 0.35);
 }
 
 .barFill {
     display: flex;
     width: 100%;
-    min-height: 10px;
+    min-height: 14px;
     align-items: flex-start;
     justify-content: center;
     color: #ffffff;
-    background: linear-gradient(180deg, var(--brand-primary) 0%, #c57b00 100%);
-    border: 1px solid #c4810d;
+    background:
+        linear-gradient(90deg, rgba(255, 255, 255, 0.09), transparent 34%),
+        linear-gradient(180deg, #f0b63d 0%, #df9b20 48%, #bd7300 100%);
+    border: 1px solid rgba(165, 95, 0, 0.65);
     border-bottom: 0;
-    border-radius: 8px 8px 3px 3px;
-    box-shadow: inset 0 8px 16px rgba(255, 255, 255, 0.12);
-    transition: height 240ms ease;
+    border-radius: 10px 10px 2px 2px;
+    box-shadow:
+        0 7px 16px rgba(169, 105, 8, 0.16),
+        inset 0 7px 14px rgba(255, 255, 255, 0.12);
+    transition: height 260ms ease, filter 180ms ease, transform 180ms ease;
+}
+
+.barColumn:hover .barFill {
+    filter: saturate(1.12) brightness(1.04);
+    transform: translateY(-2px);
 }
 
 .barRank {
-    margin-top: 7px;
-    font-size: 0.6rem;
+    display: inline-flex;
+    min-width: 25px;
+    height: 17px;
+    align-items: center;
+    justify-content: center;
+    margin-top: 8px;
+    padding: 0 5px;
+    color: #754700;
+    background: rgba(255, 255, 255, 0.86);
+    border-radius: 999px;
+    font-size: 0.56rem;
     font-weight: 850;
-    opacity: 0.88;
 }
 
 .barLabel {
@@ -401,8 +467,8 @@
     display: -webkit-box;
     overflow: hidden;
     color: var(--brand-dark);
-    font-size: 0.68rem;
-    line-height: 1.1;
+    font-size: 0.67rem;
+    line-height: 1.15;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
 }
@@ -676,6 +742,47 @@
     color: var(--brand-primary);
     background: var(--brand-dark);
     border-color: var(--brand-dark);
+}
+
+.pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 13px 20px;
+    color: #766f63;
+    border-top: 1px solid var(--brand-border);
+    font-size: 0.72rem;
+}
+
+.pagination > div {
+    display: flex;
+    gap: 7px;
+}
+
+.pagination button {
+    display: inline-flex;
+    min-height: 32px;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    color: #5f594f;
+    background: #ffffff;
+    border: 1px solid #cfc6b6;
+    border-radius: 7px;
+    font-size: 0.68rem;
+    font-weight: 750;
+}
+
+.pagination button:hover:not(:disabled) {
+    color: var(--brand-primary);
+    background: var(--brand-dark);
+    border-color: var(--brand-dark);
+}
+
+.pagination button:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
 }
 
 .emptyTable {

@@ -3,7 +3,7 @@ import { summarizeFaceStatus } from "./face.js";
 import { UUID_PATTERN } from "./validation.js";
 
 export const PROFILE_COLUMNS =
-    "id, employee_code, role, full_name, email, phone, station, is_active";
+    "id, employee_code, role, full_name, email, phone, is_active";
 
 const NO_SESSION = "00000000-0000-0000-0000-000000000000";
 

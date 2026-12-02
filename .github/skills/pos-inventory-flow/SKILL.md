@@ -24,7 +24,7 @@ description: Business rules for orders, payments, inventory batches, recipes, an
 
 ## Barcode / QR scanner
 
-The scanner is a keyboard-wedge device: it types the code and presses Enter. `EmployeeInventory.jsx` captures it; `POST /api/inventory/receive` finds the ingredient by SKU (uppercased), creates it on the first scan (category `Supplies`, unit `pcs`), restores an archived item, and adds a stock batch with the optional expiration date.
+The scanner is a keyboard-wedge device: it types the code and presses Enter. `EmployeeInventory.jsx` captures it; `POST /api/inventory/receive` finds the ingredient by SKU (uppercased), creates it on the first scan (category `Supplies`, unit `pcs`), restores an archived item, and adds a stock batch. New stock requires an expiration date unless `nonPerishable: true` explicitly confirms that the batch does not expire.
 
 ## Add-ons (modifiers)
 

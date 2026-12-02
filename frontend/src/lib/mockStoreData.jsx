@@ -4,15 +4,6 @@ function dateAfterDays(days) {
     return date.toISOString().slice(0, 10);
 }
 
-export const MENU_CATEGORIES = [
-    "All",
-    "Burgers",
-    "Hotdogs",
-    "Combos",
-    "Sides",
-    "Drinks and Add-Ons",
-];
-
 export const SAMPLE_BARCODES = [
     {
         code: "TBH-BAC-01",
@@ -48,6 +39,4 @@ export const SAMPLE_BARCODES = [
 
 export const DEFAULT_EMPLOYEE_PREFERENCES = {
     soundAlerts: true,
-    defaultDiningMode: "Dine-In",
-    autoReturnWelcome: false,
 };

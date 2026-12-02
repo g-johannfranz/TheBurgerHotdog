@@ -1,14 +1,33 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import { useEmployeeData } from "../../context/EmployeeDataContext";
-import { MENU_CATEGORIES } from "../../lib/mockStoreData";
 import { getPaymentMethodLabel } from "../../lib/paymentLabels";
 import styles from "./CustomerKiosk.module.css";
 
 const FLOW_STEPS = ["Menu", "Cart", "Dining", "Payment", "Done"];
+
+function animateControlFeedback(element, clientX, clientY) {
+    if (!element || element.disabled) return;
+    const bounds = element.getBoundingClientRect();
+    const x = clientX === undefined
+        ? bounds.width / 2
+        : Math.max(0, Math.min(bounds.width, clientX - bounds.left));
+    const y = clientY === undefined
+        ? bounds.height / 2
+        : Math.max(0, Math.min(bounds.height, clientY - bounds.top));
+    element.style.setProperty("--feedback-x", `${x}px`);
+    element.style.setProperty("--feedback-y", `${y}px`);
+    element.classList.remove(styles.controlPressed);
+    void element.offsetWidth;
+    element.classList.add(styles.controlPressed);
+    window.setTimeout(() => element.classList.remove(styles.controlPressed), 520);
+}
+
 export default function CustomerKiosk() {
     const {
         menuWithAvailability,
+        menuCategories,
+        addOnOptions,
         completeOrderPayment,
         getKioskPaymentStatus,
     } = useEmployeeData();
@@ -24,6 +43,12 @@ export default function CustomerKiosk() {
     const [completedOrder, setCompletedOrder] = useState(null);
     const [submissionError, setSubmissionError] = useState("");
     const [submitting, setSubmitting] = useState(false);
+    const [customizingItem, setCustomizingItem] = useState(null);
+    const [editingLineId, setEditingLineId] = useState("");
+    const [customQuantity, setCustomQuantity] = useState(1);
+    const [selectedAddOns, setSelectedAddOns] = useState([]);
+    const [specialInstruction, setSpecialInstruction] = useState("");
+    const [cancelOrderOpen, setCancelOrderOpen] = useState(false);
 
     const cartItemCount = useMemo(
         () => cart.reduce((total, item) => total + item.quantity, 0),
@@ -49,6 +74,17 @@ export default function CustomerKiosk() {
             return matchesCategory && matchesSearch;
         });
     }, [menuWithAvailability, selectedCategory, searchQuery]);
+    const visibleCategories = useMemo(() => {
+        const usedCategories = new Set(
+            menuWithAvailability.map((item) => item.category),
+        );
+        return [
+            { name: "All", icon: "fa-border-all" },
+            ...menuCategories.filter((category) =>
+                usedCategories.has(category.name),
+            ),
+        ];
+    }, [menuCategories, menuWithAvailability]);
     useEffect(() => {
         const qrPayload =
             completedOrder?.qrCodePayload || completedOrder?.checkoutUrl;
@@ -108,35 +144,79 @@ export default function CustomerKiosk() {
         };
     }, [completedOrder?.recordId, getKioskPaymentStatus, step]);
 
-    const addToCart = (item) => {
-        if (!item.available) return;
-        setCart((currentCart) => {
-            const existing = currentCart.find(
-                (row) => row.menuId === item.id && !row.notes,
-            );
-            const currentQuantity = currentCart
-                .filter((row) => row.menuId === item.id)
-                .reduce((sum, row) => sum + row.quantity, 0);
-            if (currentQuantity >= item.servingsLeft) return currentCart;
-            if (existing) {
-                return currentCart.map((row) =>
-                    row.lineId === existing.lineId
-                        ? { ...row, quantity: row.quantity + 1 }
-                        : row,
-                );
-            }
-            return [
-                ...currentCart,
-                {
-                    lineId: `${item.id}-${Date.now()}`,
-                    menuId: item.id,
-                    name: item.name,
-                    unitPrice: item.price,
-                    quantity: 1,
-                    notes: "",
-                },
-            ];
-        });
+    const quantityInCart = (menuId, exceptLineId = "") =>
+        cart
+            .filter(
+                (item) =>
+                    item.menuId === menuId && item.lineId !== exceptLineId,
+            )
+            .reduce((total, item) => total + item.quantity, 0);
+
+    const openCustomizer = (item, cartItem = null) => {
+        if (!item?.available) return;
+        setCustomizingItem(item);
+        setEditingLineId(cartItem?.lineId || "");
+        setCustomQuantity(cartItem?.quantity || 1);
+        setSelectedAddOns(cartItem?.modifierCodes || []);
+        setSpecialInstruction(cartItem?.notes || "");
+    };
+
+    const closeCustomizer = () => {
+        setCustomizingItem(null);
+        setEditingLineId("");
+        setCustomQuantity(1);
+        setSelectedAddOns([]);
+        setSpecialInstruction("");
+    };
+
+    const customizationAddOnTotal = selectedAddOns.reduce(
+        (total, code) =>
+            total +
+            Number(
+                addOnOptions.find((option) => option.id === code)?.price || 0,
+            ),
+        0,
+    );
+    const customUnitPrice = customizingItem
+        ? Number(customizingItem.price) + customizationAddOnTotal
+        : 0;
+    const customQuantityRemaining = customizingItem
+        ? Math.max(
+              1,
+              customizingItem.servingsLeft -
+                  quantityInCart(customizingItem.id, editingLineId),
+          )
+        : 1;
+    const customizationLabels = selectedAddOns
+        .map(
+            (code) =>
+                addOnOptions.find((option) => option.id === code)?.label,
+        )
+        .filter(Boolean);
+
+    const addCustomizedItem = () => {
+        if (!customizingItem) return;
+        const quantity = Math.min(customQuantity, customQuantityRemaining);
+        const nextLine = {
+            lineId:
+                editingLineId ||
+                `${customizingItem.id}-${crypto.randomUUID()}`,
+            menuId: customizingItem.id,
+            name: customizingItem.name,
+            unitPrice: customUnitPrice,
+            quantity,
+            notes: specialInstruction.trim(),
+            modifierCodes: selectedAddOns,
+            addOnLabels: customizationLabels,
+        };
+        setCart((currentCart) =>
+            editingLineId
+                ? currentCart.map((item) =>
+                      item.lineId === editingLineId ? nextLine : item,
+                  )
+                : [...currentCart, nextLine],
+        );
+        closeCustomizer();
     };
 
     const updateQuantity = (lineId, delta) => {
@@ -200,7 +280,7 @@ export default function CustomerKiosk() {
         }
     };
 
-    const startNewOrder = () => {
+    const startNewOrder = useCallback(() => {
         setCart([]);
         setSelectedCategory("All");
         setSearchQuery("");
@@ -210,7 +290,24 @@ export default function CustomerKiosk() {
         setPaymentCheckError("");
         setCustomerEmail("");
         setCompletedOrder(null);
+        setCancelOrderOpen(false);
+        setCustomizingItem(null);
+        setEditingLineId("");
+        setCustomQuantity(1);
+        setSelectedAddOns([]);
+        setSpecialInstruction("");
         setStep("start");
+    }, []);
+
+    useEffect(() => {
+        if (step !== "done") return undefined;
+        const timer = window.setTimeout(startNewOrder, 10000);
+        return () => window.clearTimeout(timer);
+    }, [startNewOrder, step]);
+
+    const cancelCurrentOrder = () => {
+        setCancelOrderOpen(false);
+        startNewOrder();
     };
 
     const flowStepIndex = FLOW_STEPS.indexOf(
@@ -222,7 +319,20 @@ export default function CustomerKiosk() {
     );
 
     return (
-        <main className={styles.kioskShell}>
+        <main
+            className={styles.kioskShell}
+            onPointerDownCapture={(event) => {
+                animateControlFeedback(
+                    event.target.closest("button, a"),
+                    event.clientX,
+                    event.clientY,
+                );
+            }}
+            onKeyDownCapture={(event) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                animateControlFeedback(event.target.closest("button, a"));
+            }}
+        >
             <header className={styles.kioskHeader}>
                 <div className={styles.brand}>
                     <span className={styles.brandMark}>
@@ -236,11 +346,24 @@ export default function CustomerKiosk() {
                     </div>
                 </div>
                 {step !== "start" && step !== "done" && (
-                    <div className={styles.headerCart}>
+                    <button
+                        type="button"
+                        key={`${step}-${cartItemCount}`}
+                        className={styles.headerCart}
+                        disabled={cartItemCount === 0 || step === "cart"}
+                        aria-label={`Open cart with ${cartItemCount} ${
+                            cartItemCount === 1 ? "item" : "items"
+                        }, total ${cartTotal} pesos`}
+                        aria-live="polite"
+                        onClick={() => setStep("cart")}
+                    >
                         <i className="fa-solid fa-bag-shopping"></i>
-                        <span>{cartItemCount} items</span>
+                        <span>
+                            {cartItemCount}{" "}
+                            {cartItemCount === 1 ? "item" : "items"}
+                        </span>
                         <strong>₱{cartTotal.toLocaleString()}</strong>
-                    </div>
+                    </button>
                 )}
             </header>
 
@@ -262,27 +385,54 @@ export default function CustomerKiosk() {
 
             {step === "start" && (
                 <section className={styles.welcomePanel}>
-                    <span className={styles.welcomeIcon}>
-                        <i className="fa-solid fa-burger"></i>
-                    </span>
-                    <p className={styles.eyebrow}>Fresh from our kitchen</p>
-                    <h1>
-                        GOOD FOOD.
-                        <br />
-                        <span>YOUR WAY.</span>
-                    </h1>
-                    <p className={styles.welcomeCopy}>
-                        Build your order, choose how you&apos;ll enjoy it, and
-                        check out right here.
-                    </p>
-                    <button
-                        type="button"
-                        className={styles.primaryButton}
-                        onClick={() => setStep("menu")}
-                    >
-                        Start Ordering
-                        <i className="fa-solid fa-arrow-right"></i>
-                    </button>
+                    <div className={styles.welcomeIntro}>
+                        <span className={styles.welcomeIcon}>
+                            <i className="fa-solid fa-burger"></i>
+                        </span>
+                        <p className={styles.eyebrow}>Fresh from our kitchen</p>
+                        <h1>
+                            GOOD FOOD.
+                            <br />
+                            <span>YOUR WAY.</span>
+                        </h1>
+                        <p className={styles.welcomeCopy}>
+                            Build your order, choose how you&apos;ll enjoy it,
+                            and pay without waiting in line.
+                        </p>
+                        <button
+                            type="button"
+                            className={styles.primaryButton}
+                            onClick={() => setStep("menu")}
+                        >
+                            Start Ordering
+                            <i className="fa-solid fa-arrow-right"></i>
+                        </button>
+                    </div>
+                    <div className={styles.welcomeVisual} aria-hidden="true">
+                        <div className={styles.welcomeGlow}></div>
+                        <span className={styles.heroFoodIcon}>
+                            <i className="fa-solid fa-burger"></i>
+                        </span>
+                        <div className={styles.heroTicket}>
+                            <span>YOUR ORDER</span>
+                            <div>
+                                <i className="fa-solid fa-check"></i>
+                                Pick your favorites
+                            </div>
+                            <div>
+                                <i className="fa-solid fa-check"></i>
+                                Choose dine in or take out
+                            </div>
+                            <div>
+                                <i className="fa-solid fa-check"></i>
+                                Pay cash or scan QR Ph
+                            </div>
+                        </div>
+                        <span className={styles.freshPill}>
+                            <i className="fa-solid fa-fire-flame-curved"></i>
+                            Made fresh for you
+                        </span>
+                    </div>
                 </section>
             )}
 
@@ -293,15 +443,27 @@ export default function CustomerKiosk() {
                             <p className={styles.eyebrow}>Made for you</p>
                             <h1>Choose your favorites</h1>
                         </div>
-                        <button
-                            type="button"
-                            className={styles.primaryButton}
-                            disabled={cart.length === 0}
-                            onClick={() => setStep("cart")}
-                        >
-                            View Cart ({cartItemCount})
-                            <i className="fa-solid fa-arrow-right"></i>
-                        </button>
+                        <div className={styles.menuHeaderActions}>
+                            {!!cart.length && (
+                                <button
+                                    type="button"
+                                    className={styles.cancelOrderButton}
+                                    onClick={() => setCancelOrderOpen(true)}
+                                >
+                                    <i className="fa-solid fa-xmark"></i>
+                                    Cancel Order
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                className={styles.primaryButton}
+                                disabled={cart.length === 0}
+                                onClick={() => setStep("cart")}
+                            >
+                                View Cart ({cartItemCount})
+                                <i className="fa-solid fa-arrow-right"></i>
+                            </button>
+                        </div>
                     </div>
 
                     <div className={styles.menuTools}>
@@ -315,28 +477,33 @@ export default function CustomerKiosk() {
                             }
                         />
                         <div className={styles.categoryList}>
-                            {MENU_CATEGORIES.map((category) => (
+                            {visibleCategories.map((category) => (
                                 <button
-                                    key={category}
+                                    key={category.name}
                                     type="button"
                                     className={
-                                        selectedCategory === category
+                                        selectedCategory === category.name
                                             ? styles.categoryActive
                                             : ""
                                     }
                                     onClick={() =>
-                                        setSelectedCategory(category)
+                                        setSelectedCategory(category.name)
                                     }
                                 >
-                                    {category}
+                                    <i className={`fa-solid ${category.icon}`} />
+                                    {category.name}
                                 </button>
                             ))}
                         </div>
                     </div>
 
                     <div className={styles.menuGrid}>
-                        {filteredMenu.map((item) => (
-                            <article className={styles.menuCard} key={item.id}>
+                        {filteredMenu.map((item, index) => (
+                            <article
+                                className={styles.menuCard}
+                                key={item.id}
+                                style={{ "--card-index": index }}
+                            >
                                 <div className={styles.menuIcon}>
                                     <i className={`fa-solid ${item.icon}`}></i>
                                 </div>
@@ -365,10 +532,10 @@ export default function CustomerKiosk() {
                                                     0,
                                                 ) >= item.servingsLeft
                                         }
-                                        onClick={() => addToCart(item)}
+                                        onClick={() => openCustomizer(item)}
                                     >
                                         {item.available
-                                            ? "Add to Order"
+                                            ? "Select Item"
                                             : "Sold Out"}
                                     </button>
                                 </div>
@@ -390,6 +557,16 @@ export default function CustomerKiosk() {
                             <p className={styles.eyebrow}>Review your order</p>
                             <h1>Your Cart</h1>
                         </div>
+                        {!!cart.length && (
+                            <button
+                                type="button"
+                                className={styles.cancelOrderButton}
+                                onClick={() => setCancelOrderOpen(true)}
+                            >
+                                <i className="fa-solid fa-xmark"></i>
+                                Cancel Order
+                            </button>
+                        )}
                     </div>
                     {cart.length ? (
                         <>
@@ -401,6 +578,16 @@ export default function CustomerKiosk() {
                                     >
                                         <div>
                                             <strong>{item.name}</strong>
+                                            {!!item.addOnLabels?.length && (
+                                                <small className={styles.customDetails}>
+                                                    {item.addOnLabels.join(" · ")}
+                                                </small>
+                                            )}
+                                            {item.notes && (
+                                                <small className={styles.customDetails}>
+                                                    Note: {item.notes}
+                                                </small>
+                                            )}
                                             <small>
                                                 ₱{item.unitPrice} each
                                             </small>
@@ -432,12 +619,48 @@ export default function CustomerKiosk() {
                                                 +
                                             </button>
                                         </div>
-                                        <strong>
-                                            ₱
-                                            {(
-                                                item.unitPrice * item.quantity
-                                            ).toLocaleString()}
-                                        </strong>
+                                        <div className={styles.cartItemActions}>
+                                            <button
+                                                type="button"
+                                                className={styles.customizeButton}
+                                                onClick={() =>
+                                                    openCustomizer(
+                                                        menuWithAvailability.find(
+                                                            (menuItem) =>
+                                                                menuItem.id ===
+                                                                item.menuId,
+                                                        ),
+                                                        item,
+                                                    )
+                                                }
+                                            >
+                                                <i className="fa-solid fa-sliders"></i>
+                                                Edit
+                                            </button>
+                                            <strong className={styles.lineTotal}>
+                                                ₱
+                                                {(
+                                                    item.unitPrice * item.quantity
+                                                ).toLocaleString()}
+                                            </strong>
+                                            <button
+                                                type="button"
+                                                className={styles.removeItemButton}
+                                                aria-label={`Remove ${item.name} from order`}
+                                                onClick={() =>
+                                                    setCart((currentCart) =>
+                                                        currentCart.filter(
+                                                            (cartItem) =>
+                                                                cartItem.lineId !==
+                                                                item.lineId,
+                                                        ),
+                                                    )
+                                                }
+                                            >
+                                                <i className="fa-solid fa-trash-can"></i>
+                                                Remove
+                                            </button>
+                                        </div>
                                     </article>
                                 ))}
                             </div>
@@ -776,6 +999,250 @@ export default function CustomerKiosk() {
                         Start New Order
                     </button>
                 </section>
+            )}
+
+            {customizingItem && (
+                <div
+                    className={styles.modalBackdrop}
+                    role="presentation"
+                    onMouseDown={(event) => {
+                        if (event.target === event.currentTarget) {
+                            closeCustomizer();
+                        }
+                    }}
+                >
+                    <section
+                        className={styles.customizerModal}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="kiosk-customize-title"
+                    >
+                        <div className={styles.customizerHeader}>
+                            <div>
+                                <p className={styles.eyebrow}>
+                                    Make it your way
+                                </p>
+                                <h2 id="kiosk-customize-title">
+                                    {customizingItem.name}
+                                </h2>
+                                <p>{customizingItem.description}</p>
+                            </div>
+                            <button
+                                type="button"
+                                aria-label="Close customization"
+                                className={styles.closeCustomizer}
+                                onClick={closeCustomizer}
+                            >
+                                <i className="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+
+                        <div className={styles.customizerBody}>
+                            <div className={styles.customizerSection}>
+                                <div className={styles.customizerSectionHeading}>
+                                    <div>
+                                        <span>Quantity</span>
+                                        <small>
+                                            {customQuantityRemaining} available
+                                        </small>
+                                    </div>
+                                    <div className={styles.customizerStepper}>
+                                        <button
+                                            type="button"
+                                            aria-label="Decrease quantity"
+                                            disabled={customQuantity <= 1}
+                                            onClick={() =>
+                                                setCustomQuantity((quantity) =>
+                                                    Math.max(1, quantity - 1),
+                                                )
+                                            }
+                                        >
+                                            <i className="fa-solid fa-minus"></i>
+                                        </button>
+                                        <strong>{customQuantity}</strong>
+                                        <button
+                                            type="button"
+                                            aria-label="Increase quantity"
+                                            disabled={
+                                                customQuantity >=
+                                                customQuantityRemaining
+                                            }
+                                            onClick={() =>
+                                                setCustomQuantity((quantity) =>
+                                                    Math.min(
+                                                        customQuantityRemaining,
+                                                        quantity + 1,
+                                                    ),
+                                                )
+                                            }
+                                        >
+                                            <i className="fa-solid fa-plus"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className={styles.customizerSection}>
+                                <div className={styles.customizerSectionHeading}>
+                                    <div>
+                                        <span>Add-ons</span>
+                                        <small>Choose as many as you like</small>
+                                    </div>
+                                </div>
+                                <div className={styles.addOnGrid}>
+                                    {addOnOptions.map((option) => {
+                                        const selected = selectedAddOns.includes(
+                                            option.id,
+                                        );
+                                        return (
+                                            <button
+                                                type="button"
+                                                key={option.id}
+                                                className={`${styles.addOnOption} ${
+                                                    selected
+                                                        ? styles.addOnSelected
+                                                        : ""
+                                                }`}
+                                                aria-pressed={selected}
+                                                onClick={() =>
+                                                    setSelectedAddOns(
+                                                        (current) =>
+                                                            current.includes(
+                                                                option.id,
+                                                            )
+                                                                ? current.filter(
+                                                                      (code) =>
+                                                                          code !==
+                                                                          option.id,
+                                                                  )
+                                                                : [
+                                                                      ...current,
+                                                                      option.id,
+                                                                  ],
+                                                    )
+                                                }
+                                            >
+                                                <span>
+                                                    {selected ? (
+                                                        <i className="fa-solid fa-check"></i>
+                                                    ) : (
+                                                        <i className="fa-solid fa-plus"></i>
+                                                    )}
+                                                </span>
+                                                <strong>{option.label}</strong>
+                                                <small>
+                                                    {option.price
+                                                        ? `+₱${Number(
+                                                              option.price,
+                                                          ).toLocaleString()}`
+                                                        : "Free"}
+                                                </small>
+                                            </button>
+                                        );
+                                    })}
+                                    {!addOnOptions.length && (
+                                        <p className={styles.noAddOns}>
+                                            No add-ons are available right now.
+                                        </p>
+                                    )}
+                                </div>
+                            </div>
+
+                            <label className={styles.specialInstruction}>
+                                <span>Special instructions</span>
+                                <small>Optional · up to 200 characters</small>
+                                <textarea
+                                    maxLength={200}
+                                    placeholder="No onions, sauce on the side, or other requests..."
+                                    value={specialInstruction}
+                                    onChange={(event) =>
+                                        setSpecialInstruction(event.target.value)
+                                    }
+                                ></textarea>
+                            </label>
+                        </div>
+
+                        <div className={styles.customizerFooter}>
+                            <div>
+                                <small>
+                                    {editingLineId ? "Updated total" : "Item total"}
+                                </small>
+                                <strong>
+                                    ₱
+                                    {(
+                                        customUnitPrice * customQuantity
+                                    ).toLocaleString()}
+                                </strong>
+                            </div>
+                            <button
+                                type="button"
+                                className={styles.primaryButton}
+                                onClick={addCustomizedItem}
+                            >
+                                <i
+                                    className={`fa-solid ${
+                                        editingLineId
+                                            ? "fa-floppy-disk"
+                                            : "fa-bag-shopping"
+                                    }`}
+                                ></i>
+                                {editingLineId
+                                    ? "Save changes"
+                                    : "Add to order"}
+                            </button>
+                        </div>
+                    </section>
+                </div>
+            )}
+
+            {cancelOrderOpen && (
+                <div
+                    className={styles.modalBackdrop}
+                    role="presentation"
+                    onMouseDown={(event) => {
+                        if (event.target === event.currentTarget) {
+                            setCancelOrderOpen(false);
+                        }
+                    }}
+                >
+                    <section
+                        className={styles.cancelModal}
+                        role="alertdialog"
+                        aria-modal="true"
+                        aria-labelledby="cancel-order-title"
+                        aria-describedby="cancel-order-description"
+                    >
+                        <span className={styles.cancelIcon}>
+                            <i className="fa-solid fa-receipt"></i>
+                        </span>
+                        <p className={styles.eyebrow}>Cancel this order?</p>
+                        <h2 id="cancel-order-title">
+                            Your cart will be cleared.
+                        </h2>
+                        <p id="cancel-order-description">
+                            All {cartItemCount}{" "}
+                            {cartItemCount === 1 ? "item" : "items"} and their
+                            selections will be removed. This cannot be undone.
+                        </p>
+                        <div className={styles.cancelModalActions}>
+                            <button
+                                type="button"
+                                className={styles.secondaryButton}
+                                onClick={() => setCancelOrderOpen(false)}
+                            >
+                                Keep Ordering
+                            </button>
+                            <button
+                                type="button"
+                                className={styles.confirmCancelButton}
+                                onClick={cancelCurrentOrder}
+                            >
+                                <i className="fa-solid fa-trash-can"></i>
+                                Cancel Order
+                            </button>
+                        </div>
+                    </section>
+                </div>
             )}
 
             <footer className={styles.kioskFooter}>

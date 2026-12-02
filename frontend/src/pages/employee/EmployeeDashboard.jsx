@@ -249,14 +249,14 @@ export default function EmployeeDashboard() {
                     </div>
                     <div className={styles.attentionItems}>
                         {paymentQueue.length > 0 && (
-                            <Link to="/employee/ordering">
+                            <Link to="/employee/live-orders?filter=Needs%20payment">
                                 <span>{paymentQueue.length}</span>
                                 payment{paymentQueue.length === 1 ? "" : "s"} waiting
                                 <i className="fa-solid fa-arrow-right"></i>
                             </Link>
                         )}
                         {readyOrders.length > 0 && (
-                            <Link to="/employee/ordering">
+                            <Link to="/employee/live-orders?filter=Ready">
                                 <span>{readyOrders.length}</span>
                                 order{readyOrders.length === 1 ? "" : "s"} ready
                                 <i className="fa-solid fa-arrow-right"></i>
@@ -354,7 +354,9 @@ export default function EmployeeDashboard() {
                                         </button>
                                         <div className={styles.queueAction}>
                                             {isPending ? (
-                                                <Link to="/employee/ordering">
+                                                <Link
+                                                    to={`/employee/live-orders?filter=Needs%20payment&order=${order.recordId}`}
+                                                >
                                                     Confirm payment
                                                 </Link>
                                             ) : order.status === "Preparing" ? (

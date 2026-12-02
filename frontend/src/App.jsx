@@ -32,6 +32,24 @@ import AdminSettingsMaintenance from "./pages/admin/AdminSettingsMaintenance";
 import AdminMenuRecipes from "./pages/admin/AdminMenuRecipes";
 import AdminAuditLogs from "./pages/admin/AdminAuditLogs";
 
+const PAGE_TITLES = {
+    "/login": "Login",
+    "/kiosk": "Customer Ordering",
+    "/employee/dashboard": "Employee Dashboard",
+    "/employee/ordering": "Employee POS",
+    "/employee/live-orders": "Live Orders",
+    "/employee/inventory": "Store Inventory",
+    "/employee/settings-profile": "Profile & Settings",
+    "/admin/dashboard": "Admin Dashboard",
+    "/admin/orders": "Orders Management",
+    "/admin/transactions": "Transactions",
+    "/admin/inventory": "Inventory & Stock",
+    "/admin/manage-users": "Manage Users",
+    "/admin/settings-maintenance": "System & Maintenance",
+    "/admin/menu-recipes": "Menu & Recipes",
+    "/admin/audit-logs": "Audit Logs",
+};
+
 class RouteErrorBoundary extends React.Component {
     state = { hasError: false };
 
@@ -55,6 +73,17 @@ class RouteErrorBoundary extends React.Component {
         }
         return this.props.children;
     }
+}
+
+function PageTitle() {
+    const location = useLocation();
+
+    useEffect(() => {
+        const pageTitle = PAGE_TITLES[location.pathname] || "The Burger Hotdog";
+        document.title = `${pageTitle} | The Burger Hotdog`;
+    }, [location.pathname]);
+
+    return null;
 }
 
 function Shell({ children }) {
@@ -109,11 +138,9 @@ export default function App() {
     return (
         <AuthProvider>
             <BrowserRouter>
+                <PageTitle />
                 <Routes>
-                    <Route
-                        path="/"
-                        element={<Navigate to="/login" replace />}
-                    />
+                    <Route path="/" element={<Navigate to="/login" replace />} />
                     <Route path="/login" element={<LoginPortal />} />
 
                     <Route element={<EmployeeDataShell />}>

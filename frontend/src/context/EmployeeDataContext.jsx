@@ -20,11 +20,6 @@ const EmployeeDataContext = createContext(null);
 function mapPreferences(preferences) {
     return {
         soundAlerts: preferences.sound_alerts,
-        defaultDiningMode:
-            preferences.default_dining_mode === "take_out"
-                ? "Take-Out"
-                : "Dine-In",
-        autoReturnWelcome: preferences.auto_return_welcome,
     };
 }
 
@@ -72,6 +67,7 @@ export function EmployeeDataProvider({ children }) {
     // Staff data is only requested once sign-in (and face check, if any) is complete.
     const profile = accessGranted ? signedInProfile : null;
     const [menuWithAvailability, setMenuWithAvailability] = useState([]);
+    const [menuCategories, setMenuCategories] = useState([]);
     const [addOnOptions, setAddOnOptions] = useState([]);
     const [ingredients, setIngredients] = useState([]);
     const [orders, setOrders] = useState([]);
@@ -89,6 +85,7 @@ export function EmployeeDataProvider({ children }) {
             try {
                 const menuResult = await apiRequest("/menu");
                 setMenuWithAvailability(menuResult.items);
+                setMenuCategories(menuResult.categories || []);
                 setAddOnOptions(
                     (menuResult.modifiers || []).map((modifier) => ({
                         id: modifier.code,
@@ -375,13 +372,20 @@ export function EmployeeDataProvider({ children }) {
     );
 
     const logInventoryScan = useCallback(
-        async ({ code, productName, expirationDate, quantity }) => {
+        async ({
+            code,
+            productName,
+            expirationDate,
+            nonPerishable = false,
+            quantity,
+        }) => {
             await apiRequest("/inventory/receive", {
                 method: "POST",
                 body: {
                     code,
                     productName,
                     expirationDate,
+                    nonPerishable,
                     quantity: Number(quantity),
                 },
             });
@@ -391,7 +395,13 @@ export function EmployeeDataProvider({ children }) {
     );
 
     const adjustIngredientStock = useCallback(
-        async ({ ingredientId, delta, reason, expirationDate }) => {
+        async ({
+            ingredientId,
+            delta,
+            reason,
+            expirationDate,
+            nonPerishable = false,
+        }) => {
             const ingredient = ingredients.find(
                 (item) => item.id === ingredientId,
             );
@@ -408,7 +418,10 @@ export function EmployeeDataProvider({ children }) {
                     quantity,
                     direction: "add",
                     reason: reason.trim() || "Stock received",
-                    expirationDate: expirationDate || null,
+                    expirationDate: nonPerishable
+                        ? null
+                        : expirationDate || null,
+                    nonPerishable,
                 },
             });
             await refreshData({ silent: true });
@@ -421,13 +434,6 @@ export function EmployeeDataProvider({ children }) {
             const body = {};
             if (partial.soundAlerts !== undefined) {
                 body.soundAlerts = partial.soundAlerts;
-            }
-            if (partial.autoReturnWelcome !== undefined) {
-                body.autoReturnWelcome = partial.autoReturnWelcome;
-            }
-            if (partial.defaultDiningMode !== undefined) {
-                body.defaultDiningMode =
-                    uiDiningMode(partial.defaultDiningMode);
             }
             const result = await apiRequest("/employee/preferences", {
                 method: "PATCH",
@@ -454,6 +460,7 @@ export function EmployeeDataProvider({ children }) {
             value={{
                 ingredients,
                 menuWithAvailability,
+                menuCategories,
                 addOnOptions,
                 orders,
                 activeOrdersCount,

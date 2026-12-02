@@ -29,7 +29,7 @@ router.post(
         }
 
         if (
-            request.get("hitpay-event-object") === "payment_request" &&
+            request.get("hitpay-event-object") !== "payment_request" ||
             request.get("hitpay-event-type") !== "completed"
         ) {
             response.status(204).end();

@@ -8,6 +8,7 @@ import {
     useState,
 } from "react";
 import { apiRequest } from "../lib/api";
+import { displayEmployeeCode } from "../lib/employeeIds";
 import {
     businessDate,
     dateOffset,
@@ -22,11 +23,10 @@ const AdminDataContext = createContext(null);
 function mapProfile(user) {
     return {
         id: user.id,
-        employeeCode: user.employee_code,
+        employeeCode: displayEmployeeCode(user.employee_code, user.id),
         fullName: user.full_name,
         email: user.email,
         phone: user.phone || "",
-        station: user.station || "",
         active: user.is_active,
         faceEnrolled: Boolean(user.face_enrolled_at),
         faceEnrolledAt: user.face_enrolled_at
@@ -150,6 +150,7 @@ export function AdminDataProvider({ children }) {
     const [ingredients, setIngredients] = useState([]);
     const [archivedIngredients, setArchivedIngredients] = useState([]);
     const [menuItems, setMenuItems] = useState([]);
+    const [menuCategories, setMenuCategories] = useState([]);
     const [orders, setOrders] = useState([]);
     const [employees, setEmployees] = useState([]);
     const [admins, setAdmins] = useState([]);
@@ -219,6 +220,7 @@ export function AdminDataProvider({ children }) {
                 setIngredients(inventoryResult.ingredients);
                 setArchivedIngredients(archivedInventoryResult.ingredients);
                 setMenuItems(menuResult.menuItems.map(mapMenuItem));
+                setMenuCategories(menuResult.categories || []);
                 setOrders(mappedOrders);
                 setEmployees(
                     userResult.users
@@ -377,6 +379,7 @@ export function AdminDataProvider({ children }) {
             delta,
             reason,
             expirationDate,
+            nonPerishable = false,
             lowStockThreshold,
             name,
             category,
@@ -412,7 +415,10 @@ export function AdminDataProvider({ children }) {
                             quantity: Math.abs(quantityDelta),
                             direction: quantityDelta > 0 ? "add" : "remove",
                             reason: reason || "Manual stock adjustment",
-                            expirationDate: expirationDate || null,
+                            expirationDate: nonPerishable
+                                ? null
+                                : expirationDate || null,
+                            nonPerishable,
                         },
                     },
                 );
@@ -427,6 +433,20 @@ export function AdminDataProvider({ children }) {
             await apiRequest(`/inventory/ingredients/${ingredientId}`, {
                 method: "PATCH",
                 body: updates,
+            });
+            await refreshData({ silent: true });
+        },
+        [refreshData],
+    );
+
+    const updateBatchQuantity = useCallback(
+        async (batchId, quantity, reason) => {
+            await apiRequest(`/inventory/batches/${batchId}`, {
+                method: "PATCH",
+                body: {
+                    quantity: Number(quantity),
+                    reason: reason || undefined,
+                },
             });
             await refreshData({ silent: true });
         },
@@ -510,6 +530,7 @@ export function AdminDataProvider({ children }) {
                     price: Number(newMenu.price),
                     description: newMenu.description || "",
                     active: newMenu.active,
+                    icon: newMenu.icon,
                 },
             });
             await refreshData({ silent: true });
@@ -527,11 +548,27 @@ export function AdminDataProvider({ children }) {
             }
             if (updates.price !== undefined) body.price = Number(updates.price);
             if (updates.active !== undefined) body.active = updates.active;
+            if (updates.icon !== undefined) body.icon = updates.icon;
             await apiRequest(`/admin/menu-items/${menuId}`, {
                 method: "PATCH",
                 body,
             });
             await refreshData({ silent: true });
+        },
+        [refreshData],
+    );
+
+    const addMenuCategory = useCallback(
+        async (category) => {
+            const result = await apiRequest("/admin/menu-categories", {
+                method: "POST",
+                body: {
+                    name: category.name,
+                    icon: category.icon,
+                },
+            });
+            await refreshData({ silent: true });
+            return result.category;
         },
         [refreshData],
     );
@@ -545,7 +582,6 @@ export function AdminDataProvider({ children }) {
                     email: employee.email,
                     password: employee.password,
                     phone: employee.phone || "",
-                    station: employee.station || "Counter 1",
                 },
             });
             await refreshData({ silent: true });
@@ -560,7 +596,6 @@ export function AdminDataProvider({ children }) {
             if (updates.fullName !== undefined) body.fullName = updates.fullName;
             if (updates.email !== undefined) body.email = updates.email;
             if (updates.phone !== undefined) body.phone = updates.phone;
-            if (updates.station !== undefined) body.station = updates.station;
             if (updates.active !== undefined) body.isActive = updates.active;
             await apiRequest(`/admin/users/${employeeId}`, {
                 method: "PATCH",
@@ -658,7 +693,8 @@ export function AdminDataProvider({ children }) {
             transactions.filter(
                 (transaction) =>
                     transaction.date === today &&
-                    transaction.paymentStatus === "Paid",
+                    transaction.paymentStatus === "Paid" &&
+                    transaction.orderStatus === "Completed",
             ),
         [transactions, today],
     );
@@ -694,6 +730,7 @@ export function AdminDataProvider({ children }) {
                 archivedIngredients,
                 menuItems,
                 menuWithStock,
+                menuCategories,
                 orders,
                 activeOrdersCount,
                 employees,
@@ -718,11 +755,13 @@ export function AdminDataProvider({ children }) {
                 adjustIngredientStock,
                 createIngredient,
                 updateIngredient,
+                updateBatchQuantity,
                 archiveIngredient,
                 restoreIngredient,
                 deleteIngredientPermanently,
                 saveMenuRecipe,
                 addMenuItem,
+                addMenuCategory,
                 updateMenuItem,
                 addEmployee,
                 updateEmployee,

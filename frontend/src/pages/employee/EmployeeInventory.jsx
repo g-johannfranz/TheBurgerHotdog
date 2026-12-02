@@ -60,6 +60,7 @@ export default function EmployeeInventory() {
     const [scanValue, setScanValue] = useState("");
     const [quantity, setQuantity] = useState("");
     const [expirationDate, setExpirationDate] = useState("");
+    const [nonPerishable, setNonPerishable] = useState(false);
     const [reason, setReason] = useState("");
     const [feedback, setFeedback] = useState(null);
     const [saving, setSaving] = useState(false);
@@ -166,6 +167,7 @@ export default function EmployeeInventory() {
         setScanValue("");
         setQuantity("");
         setExpirationDate("");
+        setNonPerishable(false);
         setReason("");
     };
 
@@ -175,6 +177,7 @@ export default function EmployeeInventory() {
         setScanValue("");
         setQuantity("");
         setExpirationDate("");
+        setNonPerishable(false);
         setReason("");
         setModalOpen(true);
     };
@@ -217,7 +220,10 @@ export default function EmployeeInventory() {
         setSelectedItem(found);
         setStockSearch(displayProductName(found));
         setScanValue("");
-        if (parsed.expirationDate) setExpirationDate(parsed.expirationDate);
+        if (parsed.expirationDate) {
+            setExpirationDate(parsed.expirationDate);
+            setNonPerishable(false);
+        }
         if (parsed.quantity) setQuantity(String(parsed.quantity));
         setFeedback({
             type: "success",
@@ -242,6 +248,13 @@ export default function EmployeeInventory() {
             });
             return;
         }
+        if (!nonPerishable && !expirationDate) {
+            setFeedback({
+                type: "error",
+                text: "Expiration date is required unless this stock is non-perishable.",
+            });
+            return;
+        }
 
         setSaving(true);
         setFeedback(null);
@@ -251,6 +264,7 @@ export default function EmployeeInventory() {
                 delta: stockQuantity,
                 reason: reason.trim() || "Stock received",
                 expirationDate,
+                nonPerishable,
             });
             const restockedName = displayProductName(selectedItem);
             setLastRestockedId(selectedItem.id);
@@ -752,17 +766,40 @@ export default function EmployeeInventory() {
                             </div>
                             <div className="col-12 col-sm-6">
                                 <label className="form-label">
-                                    Expiration date{" "}
-                                    <small className="text-muted">(optional)</small>
+                                    Expiration date
                                 </label>
                                 <input
                                     type="date"
                                     className="form-control"
                                     value={expirationDate}
-                                    onChange={(event) =>
-                                        setExpirationDate(event.target.value)
-                                    }
+                                    onChange={(event) => {
+                                        setExpirationDate(event.target.value);
+                                        if (event.target.value) {
+                                            setNonPerishable(false);
+                                        }
+                                    }}
+                                    disabled={nonPerishable}
+                                    required={!nonPerishable}
                                 />
+                                <div className="form-check mt-2">
+                                    <input
+                                        id="employee-non-perishable"
+                                        className="form-check-input"
+                                        type="checkbox"
+                                        checked={nonPerishable}
+                                        onChange={(event) => {
+                                            const checked = event.target.checked;
+                                            setNonPerishable(checked);
+                                            if (checked) setExpirationDate("");
+                                        }}
+                                    />
+                                    <label
+                                        className="form-check-label"
+                                        htmlFor="employee-non-perishable"
+                                    >
+                                        Non-perishable item
+                                    </label>
+                                </div>
                             </div>
                             <div className="col-12">
                                 <label className="form-label">Reason / note</label>

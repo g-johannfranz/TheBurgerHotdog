@@ -143,6 +143,22 @@
     background: var(--brand-primary);
 }
 
+.pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 14px;
+    color: var(--bs-secondary-color);
+    font-size: 0.8rem;
+}
+
+.pagination > div {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
 .scanBox {
     padding: 14px;
     border: 1px dashed var(--brand-primary);

@@ -9,7 +9,7 @@ IoT Hardware: Barcode / QR Code Scanner (connected to the web browser)
 
 ### Core Features
 
-1. POS - Kiosk-Style Ordering System (Jollibee, KFC, McDo style flow handled at the counter / employee ordering station)
+1. POS - Kiosk-Style Ordering System (Jollibee, KFC, McDo style flow handled at the counter / employee workspace)
 2. Inventory Management System with Barcode / QR Scanner and Automated Recipe Composition
 3. Facial Verification (required for Admins; required for Employees once an Admin enrolls their face)
 4. Authentication (Admin & Employees)
@@ -71,10 +71,10 @@ Recent Scans Log: Table of items logged during the current shift/session showing
 
 # Settings & Profile (/employee/settings-profile)
 
-Purpose: View employee profile information, check station hardware and integration status, and manage session preferences.
+Purpose: View employee profile information, check device readiness and integration status, and manage session preferences.
 Page Contents:
-Employee Profile Card: Employee name, role badge (Employee), employee ID, assigned branch/station, and email/contact info.
-Station and Hardware Status: Barcode/QR scanner readiness indicator, webcam check (if used for station checks), HitPay connection status, and Brevo/SMS service status.
+Employee Profile Card: Employee name, role badge (Employee), employee ID, and email/contact info.
+Device Status: Barcode/QR scanner readiness indicator, webcam check, HitPay connection status, and Brevo/SMS service status.
 Session Preferences: Sound alert toggle for incoming orders, default dining mode preference, auto-return to welcome screen preference, and Logout button.
 
 ## Admin Pages

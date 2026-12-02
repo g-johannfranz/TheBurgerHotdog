@@ -51,7 +51,6 @@ globalThis.fetch = async (input, init = {}) => {
             full_name: "Test User",
             email: "t@example.com",
             phone: null,
-            station: null,
             is_active: true,
             face_templates: account.face,
             face_verification_sessions: account.sessions,
@@ -64,6 +63,7 @@ globalThis.fetch = async (input, init = {}) => {
         if ((init.method || "GET") === "POST") {
             return json({
                 id: "6b2c1d4e-5f60-4a71-8b92-a3b4c5d6e7f8",
+                ...body,
             });
         }
         return json([]);
@@ -326,6 +326,47 @@ test("an expiration date cannot be applied directly to a parent inventory item",
     assert.equal((await response.json()).code, "BATCH_EXPIRATION_REQUIRED");
 });
 
+test("stock additions require an expiration date or non-perishable confirmation", async () => {
+    account = { role: "employee", face: null, sessions: [] };
+    const url = `${baseUrl}/api/inventory/ingredients/${MENU_ITEM_ID}/adjustments`;
+    const headers = {
+        ...authorized(),
+        "Content-Type": "application/json",
+    };
+
+    const missingExpiration = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+            quantity: 5,
+            direction: "add",
+            reason: "Stock received",
+        }),
+    });
+    assert.equal(missingExpiration.status, 400);
+    assert.equal(
+        (await missingExpiration.json()).code,
+        "EXPIRATION_REQUIRED",
+    );
+
+    calls.length = 0;
+    const nonPerishable = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+            quantity: 5,
+            direction: "add",
+            reason: "Stock received",
+            nonPerishable: true,
+        }),
+    });
+    assert.equal(nonPerishable.status, 204);
+    const adjustment = calls.find((call) =>
+        call.path.endsWith("adjust_inventory_stock"),
+    );
+    assert.equal(adjustment.body.p_expiration_date, null);
+});
+
 test("archived inventory management is Admin only", async () => {
     account = { role: "employee", face: null, sessions: [] };
     const employee = await fetch(
@@ -340,6 +381,41 @@ test("archived inventory management is Admin only", async () => {
         { headers: authorized() },
     );
     assert.equal(admin.status, 200);
+});
+
+test("batch quantity corrections are Admin only and preserve the correction note", async () => {
+    account = { role: "employee", face: null, sessions: [] };
+    const batchUrl = `${baseUrl}/api/inventory/batches/${EMPLOYEE_ID}`;
+    const employee = await fetch(batchUrl, {
+        method: "PATCH",
+        headers: {
+            ...authorized(),
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ quantity: 4, reason: "Counted by hand" }),
+    });
+    assert.equal(employee.status, 403);
+
+    account = { role: "admin", face: null, sessions: [] };
+    calls.length = 0;
+    const admin = await fetch(batchUrl, {
+        method: "PATCH",
+        headers: {
+            ...authorized(),
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ quantity: 4, reason: "Counted by hand" }),
+    });
+    assert.equal(admin.status, 204);
+    const rpc = calls.find((call) =>
+        call.path.endsWith("set_inventory_batch_quantity"),
+    );
+    assert.deepEqual(rpc.body, {
+        p_batch_id: EMPLOYEE_ID,
+        p_quantity: 4,
+        p_reason: "Counted by hand",
+        p_actor_id: "user-1",
+    });
 });
 
 test("menu drafts can be created without publishing a zero-priced item", async () => {
@@ -372,6 +448,7 @@ test("menu drafts can be created without publishing a zero-priced item", async (
             description: "",
             price: 0,
             active: false,
+            icon: "fa-burger",
         }),
     });
     assert.equal(draft.status, 201);
@@ -380,6 +457,7 @@ test("menu drafts can be created without publishing a zero-priced item", async (
     );
     assert.equal(insert.body.price, 0);
     assert.equal(insert.body.is_active, false);
+    assert.equal(insert.body.icon_key, "fa-burger");
 
     const published = await fetch(
         `${baseUrl}/api/admin/menu-items/${MENU_ITEM_ID}`,
@@ -394,4 +472,38 @@ test("menu drafts can be created without publishing a zero-priced item", async (
     );
     assert.equal(published.status, 400);
     assert.equal((await published.json()).code, "INVALID_INPUT");
+});
+
+test("admins can create categories with a supported icon", async () => {
+    account = { role: "admin", face: null, sessions: [] };
+    calls.length = 0;
+    const response = await fetch(`${baseUrl}/api/admin/menu-categories`, {
+        method: "POST",
+        headers: {
+            ...authorized(),
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name: "Desserts", icon: "fa-ice-cream" }),
+    });
+
+    assert.equal(response.status, 201);
+    const payload = await response.json();
+    assert.equal(payload.category.name, "Desserts");
+    assert.equal(payload.category.icon, "fa-ice-cream");
+    const insert = calls.find(
+        (call) =>
+            call.path === "/rest/v1/menu_categories" &&
+            call.method === "POST",
+    );
+    assert.equal(insert.body.icon_key, "fa-ice-cream");
+
+    const invalid = await fetch(`${baseUrl}/api/admin/menu-categories`, {
+        method: "POST",
+        headers: {
+            ...authorized(),
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name: "Unsafe", icon: "custom-javascript" }),
+    });
+    assert.equal(invalid.status, 400);
 });
